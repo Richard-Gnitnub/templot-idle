@@ -44,6 +44,11 @@ int main(void) {
     failures += check("blank owner drawn", "", 0, NULL, 1);
     failures += check("visible OK", "OK", IDOK, NULL, 1);
     failures += check("mnemonic OK", "&OK", IDOK, NULL, 1);
+    failures += check("Templot OK with ID zero", "OK", 0, NULL, 1);
+    failures += check("mnemonic OK with ID zero", "&OK", 0, NULL, 1);
+    failures += check("unrecognised ID", "OK", IDABORT, NULL, 0);
+    failures += check("cancel with ID zero", "Cancel", 0, NULL, 0);
+    failures += check("two choices with ID zero", "OK", 0, "Cancel", 0);
     failures += check("wrong id", "OK", IDCANCEL, NULL, 0);
     failures += check("blank cancel", "", IDCANCEL, NULL, 0);
     failures += check("cancel only", "Cancel", IDCANCEL, NULL, 0);

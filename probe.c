@@ -92,8 +92,8 @@ static BOOL CALLBACK controls(HWND w, LPARAM param) {
                     panel ? "panel" : "button", id, label);
         }
         if (!read || (!*s->view->caption && id == IDCANCEL)) return TRUE;
-        // A native one-button OK notice can expose text instead of a blank caption.
-        BOOL nativeOK = !*s->view->caption && id == IDOK && okLabel;
+        // Templot 566d on Windows Server 2022 reports ID 0 for its single OK.
+        BOOL nativeOK = !*s->view->caption && (id == 0 || id == IDOK) && okLabel;
         if (!strcmp(text, s->view->caption) || nativeOK) {
             s->button = w;
             s->matches++;
