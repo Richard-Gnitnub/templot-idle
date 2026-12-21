@@ -1,0 +1,57 @@
+name: Templot idle CPU
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Runners to use
+        type: choice
+        options: [Windows, Linux-Wine, Both]
+        default: Windows
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: templot-idle
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    if: inputs.platform == 'Windows' || inputs.platform == 'Both'
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: python -B -m unittest -v
+      - run: gcc -std=c11 -O2 -Wall -Wextra probe.c -o probe.exe -luser32
+      - run: python -B measure.py
+        env:
+          IDLE_RUNNER: ${{ runner.environment }}
+
+  wine:
+    if: inputs.platform == 'Linux-Wine' || inputs.platform == 'Both'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest -v
+      - name: Set up Wine and the Windows compiler
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get install -y --no-install-recommends wine64 wine xvfb xauth innoextract gcc-mingw-w64-x86-64-posix
+          wine --version
+          x86_64-w64-mingw32-gcc-posix -std=c11 -O2 -Wall -Wextra probe.c -o probe.exe -luser32
+      - name: Measure on a private display
+        env:
+          IDLE_RUNNER: ${{ runner.environment }}
+          WINEPREFIX: ${{ runner.temp }}/idle-wine
+          WINEARCH: win64
+          WINEDEBUG: '-all'
+          WINEDLLOVERRIDES: 'mscoree,mshtml,winemenubuilder.exe='
+        run: xvfb-run -a -s "-screen 0 1280x900x24 -nolisten tcp" python3 -B measure.py

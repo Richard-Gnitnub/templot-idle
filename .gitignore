@@ -1,0 +1,9 @@
+*.exe
+*.dll
+*.zip
+*.box
+*.log
+*.png
+*.o
+__pycache__/
+.venv/

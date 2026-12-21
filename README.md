@@ -1,0 +1,37 @@
+# Templot idle CPU
+
+Does Templot 566d use more CPU when started without a console? This small test compares three launches of the same Windows executable. It runs on GitHub-hosted machines. You can leave your own Templot installation closed.
+
+[Martin’s question on Templot Club](https://85a.uk/templot/club/index.php?threads/model-context-protocol-mcp-some-help-from-ai.1697/post-25828) prompted this experiment.
+
+## Run a comparison
+
+1. Open [Actions → Templot idle CPU](https://github.com/Richard-Gnitnub/templot-idle/actions/workflows/idle.yml).
+2. Select **Run workflow** on `main`. Choose **Windows**, **Linux-Wine** or **Both**.
+3. Open the run and read each job's table on the **Summary** page. The measurements also appear in the job log.
+
+Only people with write access can start the workflow here. Windows is the default. Each selected system gets one job with a **five-minute limit**. Both together can use up to ten runner minutes. There are no scheduled, push or pull request runs. One comparison runs at a time. No automatic job retries or uploaded files.
+
+## What the test measures
+
+Each launch starts in a fresh folder. The helper opens the trackpad, handles known startup notices and waits for an active, idle trackpad to settle for two seconds. It samples the Templot process for eight seconds and checks that the same trackpad is still active afterwards.
+
+| Launch | Windows process option | Purpose |
+| --- | --- | --- |
+| console | `CREATE_NEW_CONSOLE` | Give Templot its own console. Templot can minimise it. |
+| hidden | `CREATE_NO_WINDOW` | Start the console program without a visible console window. |
+| detached | `DETACHED_PROCESS` | Start without inheriting a console. Standard streams go to NUL so startup text has somewhere to go. |
+
+The graphical trackpad is present in all three cases. Linux uses Wine and a virtual display. Windows reads the child's [process times](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes). On Wine, the helper can receive [its own CPU time](https://github.com/wine-mirror/wine/blob/wine-9.0/dlls/ntdll/unix/process.c#L1176-L1204) when querying a child. The Linux job therefore reads [process counters](https://man7.org/linux/man-pages/man5/proc_pid_stat.5.html) for the unique Templot process and checks its start time and PID. This excludes the Wine server and desktop helpers.
+
+## Read the results
+
+**One core** is the easiest column to compare. A process using one full logical CPU shows 100% there. On a four-CPU machine it shows 25% under **Whole machine**. A failed startup, missing process or lost focus gives **Inconclusive** and fails the job. A zero reading means the counter registered no extra time during that sample.
+
+Compare modes within each job first. A difference is a lead for further testing. These launches do not reproduce the Lazarus IDE, change the executable to a GUI build or establish the cause of an idle loop. Hosted desktops and Wine can differ from a modeller's PC.
+
+## Scope and checks
+
+The runner downloads the installer linked by Martin, verifies its SHA-256 and extracts only `templot_5.exe` with [innoextract](https://constexpr.org/innoextract/). It checks the executable's SHA-256 before launch. The program may show update or printer notices in this minimal setup. The repository contains no Templot files, track plans or screen captures. The test runs as an independent community investigation.
+
+Run `python -B -m unittest -v` for offline checks. The measurement script expects a manually dispatched GitHub-hosted job. Version changes require a new file review and new fingerprints in [measure.py](measure.py).
