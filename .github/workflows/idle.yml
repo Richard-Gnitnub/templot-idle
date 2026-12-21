@@ -1,8 +1,15 @@
 name: Templot idle CPU
+run-name: Templot 566d · ${{ inputs.experiment }} · ${{ inputs.platform }}
 
 on:
   workflow_dispatch:
     inputs:
+      experiment:
+        description: Compare launch options or the Windows subsystem setting
+        type: choice
+        options: [Launch-options, Subsystem]
+        default: Launch-options
+        required: true
       platform:
         description: Runners to use
         type: choice
@@ -32,7 +39,8 @@ jobs:
         run: |
           gcc -std=c11 -O2 -Wall -Wextra test_notice.c -o test_notice.exe -luser32
           .\test_notice.exe
-      - run: python -B measure.py
+      - name: Measure on Windows
+        run: python -B ${{ inputs.experiment == 'Subsystem' && 'compare.py' || 'measure.py' }}
         env:
           IDLE_RUNNER: ${{ runner.environment }}
 
@@ -58,4 +66,4 @@ jobs:
           WINEARCH: win64
           WINEDEBUG: '-all'
           WINEDLLOVERRIDES: 'mscoree,mshtml,winemenubuilder.exe='
-        run: xvfb-run -a -s "-screen 0 1280x900x24 -nolisten tcp" python3 -B measure.py
+        run: xvfb-run -a -s "-screen 0 1280x900x24 -nolisten tcp" python3 -B ${{ inputs.experiment == 'Subsystem' && 'compare.py' || 'measure.py' }}

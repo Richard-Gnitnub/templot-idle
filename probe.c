@@ -204,6 +204,16 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[2], "console")) flags = CREATE_NEW_CONSOLE;
     else if (!strcmp(argv[2], "hidden")) flags = CREATE_NO_WINDOW;
     else if (!strcmp(argv[2], "detached")) flags = DETACHED_PROCESS;
+    else if (!strcmp(argv[2], "standard")) {
+        // Start both variants like a graphical launcher, with no console to inherit.
+        DWORD process;
+        FreeConsole();
+        if (GetConsoleProcessList(&process, 1)) {
+            fprintf(stderr, "PROBE stage=launcher-console-still-attached\n");
+            return 3;
+        }
+        flags = 0;
+    }
     else return 2;
 
     SYSTEM_INFO info;

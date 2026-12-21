@@ -87,27 +87,28 @@ def linux_times(points, hz):
     return (last - first) / hz, end - start
 
 
-def percentages(cpu, elapsed, cores):
-    if not (SECONDS - 0.5 <= elapsed <= SECONDS + 1 and cores > 0
+def percentages(cpu, elapsed, cores, duration=SECONDS):
+    if not (duration - 0.5 <= elapsed <= duration + 1 and cores > 0
             and 0 <= cpu <= elapsed * cores + 0.1):
         raise ValueError("Invalid sample or duration")
     per_core = 100 * cpu / elapsed
     return per_core, per_core / cores
 
 
-def run_case(exe, mode):
-    folder = exe.parent.parent / mode / "TEMPLOT_DEV"
+def run_case(exe, mode, *, sample=None, duration=SECONDS, expected_sha=None):
+    label = sample or mode
+    folder = exe.parent.parent / label / "TEMPLOT_DEV"
     for name in ("BOX-FILES", "SHAPE-FILES", "CUSTOM-3D-FILES", "STL-FILES-RAW",
                  "STL-FILES-FIXED", "IMAGE-FILES", "EMF-FILES", "PDF-FILES",
                  "SKETCHBOARD-FILES", "internal/dpi", "internal/dxf",
                  "internal/pre", "internal/hlp", "internal/fview", "internal/tile"):
         (folder / name).mkdir(parents=True)
-    app = folder / exe.name
+    app = folder / "templot_5.exe"
     shutil.copyfile(exe, app)
-    verify(app, EXE_SHA)
+    verify(app, EXE_SHA if expected_sha is None else expected_sha)
     target = "Z:" + str(app).replace("/", "\\") if WINE else str(app)
     cmd = (["wine"] if WINE else []) + [
-        str(Path("probe.exe").resolve()), target, mode, str(SECONDS)]
+        str(Path("probe.exe").resolve()), target, mode, str(duration)]
     markers, points, result = [], [], None
     # Stop a stalled probe. The workflow also caps the entire job.
     with subprocess.Popen(cmd, cwd=folder, stdin=subprocess.DEVNULL,
@@ -119,7 +120,7 @@ def run_case(exe, mode):
                 line = raw.strip()
                 # Forward only structured probe diagnostics to the public log.
                 if PROBE_LOG.fullmatch(line):
-                    print(f"[{mode}] {line[6:].decode('ascii')}", flush=True)
+                    print(f"[{label}] {line[6:].decode('ascii')}", flush=True)
                     continue
                 if line in (b"MEASURE", b"FINISHED"):
                     markers.append(line)
@@ -131,7 +132,7 @@ def run_case(exe, mode):
         finally:
             timer.cancel()
     if child.returncode or not result or result["mode"] != mode:
-        print(f"[{mode}] probe exit={child.returncode} result={bool(result)}", flush=True)
+        print(f"[{label}] probe exit={child.returncode} result={bool(result)}", flush=True)
         return "probe failed", None
     if result["status"] != "ok" or not result["foreground"] or result["stage"] != "trackpad":
         error = f' (error {result["error"]})' if result["error"] else ""
@@ -143,45 +144,56 @@ def run_case(exe, mode):
     else:
         cpu, elapsed = result["cpu_seconds"], result["seconds"]
     cores = os.cpu_count() if WINE else result["logical_cpus"]
-    core, machine = percentages(cpu, elapsed, cores)
+    core, machine = percentages(cpu, elapsed, cores, duration)
     return "trackpad", (cpu, elapsed, cores, core, machine)
 
 
-def main():
+def require_hosted():
     if (os.getenv("GITHUB_ACTIONS") != "true"
             or os.getenv("IDLE_RUNNER") != "github-hosted"
             or os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch"):
         raise SystemExit("Use Run workflow on a GitHub-hosted runner.")
+
+
+def report(cases, description, seconds):
+    """Use identical setup and reporting for the launch and paired comparisons."""
+    require_hosted()
     platform = "Ubuntu / Wine" if WINE else "Windows"
-    rows = [f"## Templot 566d on {platform}", "",
-            "| Launch | Result | CPU s | Elapsed s | Logical CPUs | One core | Whole machine |",
+    rows = [f"## Templot 566d on {platform}", "", description, "",
+            "| Case | Result | CPU s | Elapsed s | Logical CPUs | One core | Whole machine |",
             "|---|---|---:|---:|---:|---:|---:|"]
+    if WINE:
+        subprocess.run(["wine", "wineboot.exe", "-i"], check=True, timeout=35)
     valid = 0
+    for label, exe, digest, mode in cases:
+        print(f"Testing {label}, SHA-256 {digest}", flush=True)
+        try:
+            stage, stats = run_case(exe, mode, sample=label, duration=seconds, expected_sha=digest)
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            print(f"{label}: {error}", flush=True)
+            stage, stats = "invalid sample", None
+        if stats is None:
+            rows.append(f"| {label} | Inconclusive, {stage} | — | — | — | — | — |")
+        else:
+            valid += 1
+            cpu, duration, count, core, total = stats
+            rows.append(f"| {label} | {stage} | {cpu:.3f} | {duration:.3f} | "
+                        f"{count} | {core:.2f}% | {total:.2f}% |")
+        print(rows[-1], flush=True)
+    rows.extend(["", f"One {seconds}-second sample per case. A failed launch has no CPU reading.", ""])
+    rows.extend(f"- {label} SHA-256 `{digest}`" for label, _, digest, _ in cases)
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+        summary.write("\n".join(rows) + "\n")
+    if not valid or valid != len(cases):
+        raise SystemExit("Incomplete comparison. See the job summary.")
+
+
+def main():
+    require_hosted()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
         exe = prepare(Path(temp).resolve())
-        if WINE:
-            subprocess.run(["wine", "wineboot.exe", "-i"], check=True, timeout=35)
-        for mode in MODES:
-            print(f"Testing {mode}", flush=True)
-            try:
-                stage, stats = run_case(exe, mode)
-            except (ValueError, OSError, subprocess.SubprocessError) as error:
-                print(f"{mode}: {error}")
-                stage, stats = "invalid sample", None
-            if stats is None:
-                rows.append(f"| {mode} | Inconclusive, {stage} | — | — | — | — | — |")
-            else:
-                valid += 1
-                cpu, duration, count, core, total = stats
-                rows.append(f"| {mode} | {stage} | {cpu:.3f} | {duration:.3f} | "
-                            f"{count} | {core:.2f}% | {total:.2f}% |")
-            print(rows[-1], flush=True)
-    rows.extend(["", "One sample per mode. A failed launch has no CPU reading.",
-                 "", f"Executable SHA-256 `{EXE_SHA}`", ""])
-    with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-        summary.write("\n".join(rows))
-    if valid != len(MODES):
-        raise SystemExit("Incomplete comparison. See the job summary.")
+        cases = [(mode, exe, EXE_SHA, mode) for mode in MODES]
+        report(cases, "Three launch options for the original executable.", SECONDS)
 
 
 if __name__ == "__main__":
