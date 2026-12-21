@@ -5,9 +5,9 @@ on:
   workflow_dispatch:
     inputs:
       experiment:
-        description: Compare 566d launch options, the 566d subsystem, or two staged 564G builds
+        description: Choose the installer, source build or instrumented idle test
         type: choice
-        options: [Launch-options, Subsystem, Source-564G]
+        options: [Launch-options, Subsystem, Source-564G, Trace-564G]
         default: Launch-options
         required: true
       platform:
@@ -23,6 +23,9 @@ permissions:
 concurrency:
   group: templot-idle
   cancel-in-progress: false
+
+env:
+  IDLE_EXPERIMENT: ${{ inputs.experiment }}
 
 jobs:
   windows:
@@ -40,13 +43,13 @@ jobs:
           gcc -std=c11 -O2 -Wall -Wextra test_notice.c -o test_notice.exe -luser32
           .\test_notice.exe
       - name: Verify private 564G builds
-        if: inputs.experiment == 'Source-564G'
+        if: endsWith(inputs.experiment, '-564G')
         env:
           IDLE_RUNNER: ${{ runner.environment }}
           PAIR_URL: ${{ secrets.TEMPLOT_564G_PAIR_URL }}
         run: python -B builds.py fetch
       - name: Measure on Windows
-        run: python -B ${{ inputs.experiment == 'Source-564G' && 'builds.py' || inputs.experiment == 'Subsystem' && 'compare.py' || 'measure.py' }}
+        run: python -B ${{ endsWith(inputs.experiment, '-564G') && 'builds.py' || inputs.experiment == 'Subsystem' && 'compare.py' || 'measure.py' }}
         env:
           IDLE_RUNNER: ${{ runner.environment }}
 
@@ -66,7 +69,7 @@ jobs:
           wine --version
           x86_64-w64-mingw32-gcc-posix -std=c11 -O2 -Wall -Wextra probe.c -o probe.exe -luser32
       - name: Verify private 564G builds
-        if: inputs.experiment == 'Source-564G'
+        if: endsWith(inputs.experiment, '-564G')
         env:
           IDLE_RUNNER: ${{ runner.environment }}
           PAIR_URL: ${{ secrets.TEMPLOT_564G_PAIR_URL }}
@@ -78,4 +81,4 @@ jobs:
           WINEARCH: win64
           WINEDEBUG: '-all'
           WINEDLLOVERRIDES: 'mscoree,mshtml,winemenubuilder.exe='
-        run: xvfb-run -a -s "-screen 0 1280x900x24 -nolisten tcp" python3 -B ${{ inputs.experiment == 'Source-564G' && 'builds.py' || inputs.experiment == 'Subsystem' && 'compare.py' || 'measure.py' }}
+        run: xvfb-run -a -s "-screen 0 1280x900x24 -nolisten tcp" python3 -B ${{ endsWith(inputs.experiment, '-564G') && 'builds.py' || inputs.experiment == 'Subsystem' && 'compare.py' || 'measure.py' }}

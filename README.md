@@ -4,10 +4,14 @@ Does Templot use more CPU at idle without a console? The 564G comparison uses tw
 
 [Martin’s question on Templot Club](https://85a.uk/templot/club/index.php?threads/model-context-protocol-mcp-some-help-from-ai.1697/post-25828) prompted this experiment.
 
+## Reports
+
+[564G console comparison](reports/564g-baseline.md) · [Eight original measurements](reports/564g-baseline.csv)
+
 ## Run a comparison
 
 1. Open [Actions → Templot idle CPU](https://github.com/Richard-Gnitnub/templot-idle/actions/workflows/idle.yml).
-2. Select **Run workflow**. For 566d, choose **Launch-options** or **Subsystem**. For a staged 564G pair, choose **Source-564G**. Choose **Windows**, **Linux-Wine** or **Both**.
+2. Select **Run workflow**. For 566d, choose **Launch-options** or **Subsystem**. For staged 564G builds, choose **Source-564G** or **Trace-564G**. Choose **Windows**, **Linux-Wine** or **Both**.
 3. Open the run and read each job's table on the **Summary** page. The measurements also appear in the job log.
 
 Only people with write access can start the workflow here. Windows is the default. Each selected system gets one job with a **five-minute limit**. Both together can use up to ten runner minutes. There are no scheduled, push or pull request runs. One comparison runs at a time. No automatic job retries. The jobs upload no artifacts.
@@ -25,7 +29,17 @@ Both programs start with the same [564G code files](https://85a.uk/templot/club/
 
 The maintainer stages the pair temporarily. Each job checks the archive, both file fingerprints and their Windows subsystem settings. Both use default launch flags. The order is console, GUI, GUI, console. Each idle sample lasts 20 seconds.
 
-**Source-564G needs fresh staging for another run.** The temporary download link expires. The workflow stops if the files are missing or different. The 566d tests remain available independently.
+**Both 564G tests need fresh staging for another run.** The temporary download link expires. The workflow stops if the files are missing or different. The 566d tests remain available independently.
+
+### Trace-564G
+
+This repeats the 564G comparison with counters in temporary copies of Templot and the Lazarus libraries. It answers three questions.
+
+* Does Templot ask for another idle call straight away? A false value for `Done` means yes.
+* Does Lazarus actually wait? The probe records completed waits, their duration and Windows messages.
+* Which thread uses the CPU? Compare process CPU seconds with the initial Windows thread or the Linux process leader.
+
+The probe reads the counters at the start and end of each sample. The idle handler writes no log files. The [decoder](idle_trace.py) checks the record and builds a second table in the run summary. Timings include calls that finish during the sample, so a wait can span the start or end.
 
 ### Subsystem
 

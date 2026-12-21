@@ -1,4 +1,4 @@
-// Exercise the probe against our own Win32 controls without launching Templot.
+// Exercise our own Win32 controls and shared counters without launching Templot.
 #define main probe_entry
 #include "probe.c"
 #undef main
@@ -36,6 +36,74 @@ done:
     return !pass;
 }
 
+static int expect(const char *name, BOOL pass) {
+    printf("%s %s\n", pass ? "PASS" : "FAIL", name);
+    return !pass;
+}
+
+static int check_trace(void) {
+    DWORD pid = GetCurrentProcessId();
+    char name[64];
+    snprintf(name, sizeof name, "Local\\TemplotIdle564_%lu", (unsigned long)pid);
+    const volatile ULONGLONG *view = trace_open(pid);
+    int failures = expect("trace missing mapping", !view);
+    if (view) {
+        UnmapViewOfFile((const void *)view);
+        return failures;
+    }
+    LARGE_INTEGER frequency;
+    if (!QueryPerformanceFrequency(&frequency)) return 1;
+    HANDLE map = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0,
+                                    32 * sizeof(ULONGLONG), name);
+    if (!map) return 1;
+    volatile ULONGLONG *writer = MapViewOfFile(map, FILE_MAP_WRITE, 0, 0, 0);
+    view = trace_open(pid);
+    CloseHandle(map);
+    ULONGLONG before[TRACE_VALUES], after[TRACE_VALUES];
+    HANDLE thread = GetCurrentThread();
+    if (!writer || !view) {
+        failures += expect("trace mapping setup", FALSE);
+        goto done;
+    }
+    writer[2] = frequency.QuadPart;
+    failures += expect("trace bad sentinel", !trace_snapshot(view, thread, before));
+    writer[0] = 564001;
+    writer[1] = 2;
+    failures += expect("trace bad console flag", !trace_snapshot(view, thread, before));
+    writer[1] = 0;
+    writer[2]++;
+    failures += expect("trace bad frequency", !trace_snapshot(view, thread, before));
+    writer[2] = frequency.QuadPart;
+    writer[3] = 7;
+    writer[31] = 9;
+    if (!trace_snapshot(view, thread, before)) {
+        failures += expect("trace initial snapshot", FALSE);
+        goto done;
+    }
+    writer[1] = 1;
+    failures += expect("trace changed header", trace_snapshot(view, thread, after)
+                       && !trace_delta(before, after));
+    writer[1] = 0;
+    writer[31] = 8;
+    failures += expect("trace decreasing total", trace_snapshot(view, thread, after)
+                       && !trace_delta(before, after));
+    writer[31] = 15;
+    writer[3] += 1ULL << 35;
+    failures += expect("trace 64-bit deltas", trace_snapshot(view, thread, after)
+                       && trace_delta(before, after) && after[0] == 564001
+                       && after[1] == 0 && after[2] == (ULONGLONG)frequency.QuadPart
+                       && after[3] == (1ULL << 35) && after[31] == 6
+                       && (!under_wine() || after[32] == 0));
+    before[32] = 100;
+    memcpy(after, before, sizeof before);
+    after[32] = 99;
+    failures += expect("trace decreasing thread time", !trace_delta(before, after));
+done:
+    if (view) UnmapViewOfFile((const void *)view);
+    if (writer) UnmapViewOfFile((void *)writer);
+    return failures;
+}
+
 int main(void) {
     WNDCLASSA wc = {.lpfnWndProc = DefWindowProcA, .hInstance = GetModuleHandleA(NULL),
                     .lpszClassName = "FakeNotice"};
@@ -55,5 +123,6 @@ int main(void) {
     failures += check("two choices", "OK", IDOK, "Cancel", 0);
     failures += check("two blank", "", 0, "", 0);
     failures += check("blank and cancel", "", 0, "Cancel", 0);
+    failures += check_trace();
     return failures ? 1 : 0;
 }

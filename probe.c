@@ -189,13 +189,60 @@ static HWND start_trackpad(PROCESS_INFORMATION *p, const char **stage) {
     return NULL;
 }
 
+static BOOL under_wine(void) {
+    return GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version") != NULL;
+}
+
+static ULONGLONG file_ticks(FILETIME time) {
+    return ((ULONGLONG)time.dwHighDateTime << 32) + time.dwLowDateTime;
+}
+
 static BOOL cpu_ticks(HANDLE process, ULONGLONG *ticks) {
     FILETIME created, exited, kernel, user;
     if (!GetProcessTimes(process, &created, &exited, &kernel, &user)) return FALSE;
-    *ticks = ((ULONGLONG)kernel.dwHighDateTime << 32) + kernel.dwLowDateTime
-           + ((ULONGLONG)user.dwHighDateTime << 32) + user.dwLowDateTime;
-    return *ticks != 0 || GetProcAddress(GetModuleHandleA("ntdll.dll"),
-                                        "wine_get_version") != NULL;
+    *ticks = file_ticks(kernel) + file_ticks(user);
+    return *ticks != 0 || under_wine();
+}
+
+// The instrumented Win64 build owns the mapping. Read aligned 64-bit totals
+// only at sample boundaries. The extra field is main-thread time in 100 ns.
+enum { TRACE_HEADER = 3, TRACE_FIELDS = 32, TRACE_VALUES = TRACE_FIELDS + 1 };
+
+static const volatile ULONGLONG *trace_open(DWORD pid) {
+    char name[64];
+    snprintf(name, sizeof name, "Local\\TemplotIdle564_%lu", (unsigned long)pid);
+    HANDLE map = OpenFileMappingA(FILE_MAP_READ, FALSE, name);
+    if (!map) return NULL;
+    const ULONGLONG *view = MapViewOfFile(map, FILE_MAP_READ, 0, 0,
+                                          TRACE_FIELDS * sizeof(ULONGLONG));
+    CloseHandle(map);  // The view keeps the mapping alive.
+    return view;
+}
+
+static BOOL trace_snapshot(const volatile ULONGLONG *view, HANDLE thread,
+                           ULONGLONG values[TRACE_VALUES]) {
+    for (int i = 0; i < TRACE_FIELDS; ++i) values[i] = view[i];
+    LARGE_INTEGER frequency;
+    if (values[0] != 564001 || values[1] > 1 || !QueryPerformanceFrequency(&frequency)
+        || frequency.QuadPart <= 0 || values[2] != (ULONGLONG)frequency.QuadPart)
+        return FALSE;
+    values[TRACE_FIELDS] = 0;  // Unavailable on Wine.
+    if (!under_wine()) {
+        FILETIME created, exited, kernel, user;
+        if (!GetThreadTimes(thread, &created, &exited, &kernel, &user)) return FALSE;
+        values[TRACE_FIELDS] = file_ticks(kernel) + file_ticks(user);
+    }
+    return TRUE;
+}
+
+static BOOL trace_delta(const ULONGLONG first[TRACE_VALUES], ULONGLONG last[TRACE_VALUES]) {
+    for (int i = 0; i < TRACE_HEADER; ++i)
+        if (first[i] != last[i]) return FALSE;
+    for (int i = TRACE_HEADER; i < TRACE_VALUES; ++i) {
+        if (last[i] < first[i]) return FALSE;
+        last[i] -= first[i];
+    }
+    return TRUE;
 }
 
 int main(int argc, char **argv) {
@@ -204,10 +251,11 @@ int main(int argc, char **argv) {
     long seconds = strtol(argv[3], &end, 10);
     if (*end || seconds < 1 || seconds > 30) return 2;
     DWORD flags;
+    BOOL trace = !strcmp(argv[2], "trace");
     if (!strcmp(argv[2], "console")) flags = CREATE_NEW_CONSOLE;
     else if (!strcmp(argv[2], "hidden")) flags = CREATE_NO_WINDOW;
     else if (!strcmp(argv[2], "detached")) flags = DETACHED_PROCESS;
-    else if (!strcmp(argv[2], "standard")) {
+    else if (!strcmp(argv[2], "standard") || trace) {
         // Start both variants like a graphical launcher, with no console to inherit.
         DWORD process;
         FreeConsole();
@@ -228,6 +276,8 @@ int main(int argc, char **argv) {
     BOOL ok = FALSE, focused = FALSE;
     DWORD error = 0;
     ULONGLONG first, last, begin, finish;
+    const volatile ULONGLONG *mapping = NULL;
+    ULONGLONG before[TRACE_VALUES], after[TRACE_VALUES];
     double elapsed = 0;
     char cpu[48] = "null";
     if (flags == DETACHED_PROCESS) {
@@ -244,11 +294,20 @@ int main(int argc, char **argv) {
         error = GetLastError();
         goto result;
     }
-    CloseHandle(p.hThread);
+    if (!trace) CloseHandle(p.hThread);
     HWND pad = start_trackpad(&p, &stage);
     if (!pad) goto cleanup;
+    if (trace) {
+        stage = "trace-map";
+        mapping = trace_open(p.dwProcessId);
+        if (!mapping) goto cleanup;
+    }
     stage = "clock";
     if (!cpu_ticks(p.hProcess, &first)) goto cleanup;
+    if (trace) {
+        stage = "trace-start";
+        if (!trace_snapshot(mapping, p.hThread, before)) goto cleanup;
+    }
     // The host measures Linux process ticks on Wine. GetProcessTimes can
     // report the caller's usage for another process on older Wine versions.
     fputs("MEASURE\n", stderr);
@@ -257,9 +316,14 @@ int main(int argc, char **argv) {
     stage = "sample-exit";
     DWORD wait = WaitForSingleObject(p.hProcess, (DWORD)seconds * 1000);
     finish = GetTickCount64();
+    BOOL snapshot_ok = !trace || trace_snapshot(mapping, p.hThread, after);
     fputs("FINISHED\n", stderr);
     fflush(stderr);
     if (wait != WAIT_TIMEOUT) goto cleanup;
+    if (trace) {
+        stage = "trace-end";
+        if (!snapshot_ok || !trace_delta(before, after)) goto cleanup;
+    }
     stage = "clock";
     if (finish <= begin || !cpu_ticks(p.hProcess, &last) || last < first)
         goto cleanup;
@@ -272,6 +336,8 @@ int main(int argc, char **argv) {
     stage = "trackpad";
     ok = TRUE;
 cleanup:
+    if (mapping) UnmapViewOfFile((const void *)mapping);
+    if (trace) CloseHandle(p.hThread);
     if (elapsed > 0) Sleep(250); // Keep /proc available for the final tick count.
     if (WaitForSingleObject(p.hProcess, 0) == WAIT_TIMEOUT)
         TerminateProcess(p.hProcess, 0);
@@ -281,6 +347,13 @@ cleanup:
     CloseHandle(p.hProcess);
 result:
     if (sink != INVALID_HANDLE_VALUE) CloseHandle(sink);
+    if (ok && trace) {
+        fputs("TRACE", stderr);
+        for (int i = 0; i < TRACE_VALUES; ++i)
+            fprintf(stderr, " %llu", (unsigned long long)after[i]);
+        fputc('\n', stderr);
+        fflush(stderr);
+    }
     printf("{\"status\":\"%s\",\"mode\":\"%s\",\"pid\":%lu,\"seconds\":%.3f,"
            "\"cpu_seconds\":%s,\"logical_cpus\":%lu,\"foreground\":%s,"
            "\"stage\":\"%s\",\"error\":%lu}\n",

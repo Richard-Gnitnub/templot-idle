@@ -13,6 +13,8 @@ import threading
 import time
 from zipfile import ZipFile
 
+import idle_trace
+
 INSTALLER = "https://c7514493.myzen.co.uk/downloads/templot_566d_setup.exe"
 INSTALLER_SHA = "f8d0a42eafc8270fb6bd2dcac393b9f3f43847a04aa542c5d8b37d0ff713ba9e"
 EXE_SHA = "9f54aff3c44be5844d75b9c1e5978ae9d603d3b9aa36172e0073deb900460a0b"
@@ -80,6 +82,18 @@ def sample_linux():
     return found[0] if len(found) == 1 else None
 
 
+def leader_sample(point):
+    """Linux process-leader CPU, excluding the process's other threads."""
+    if not point:
+        return None
+    pid, start = point[:2]
+    task = Path("/proc", pid, "task", pid, "stat")
+    task_start, ticks = stat_fields(task.read_text())
+    if start != task_start:
+        raise ValueError("Linux process leader changed")
+    return pid, start, ticks, time.monotonic()
+
+
 def linux_times(points, hz):
     if len(points) != 2 or not all(points) or points[0][:2] != points[1][:2]:
         raise ValueError("Missing or ambiguous Linux process")
@@ -95,7 +109,7 @@ def percentages(cpu, elapsed, cores, duration=SECONDS):
     return per_core, per_core / cores
 
 
-def run_case(exe, mode, *, sample=None, duration=SECONDS, expected_sha=None):
+def run_case(exe, mode, *, sample=None, duration=SECONDS, expected_sha=None, traces=None):
     label = sample or mode
     folder = exe.parent.parent / label / "TEMPLOT_DEV"
     for name in ("BOX-FILES", "SHAPE-FILES", "CUSTOM-3D-FILES", "STL-FILES-RAW",
@@ -110,6 +124,7 @@ def run_case(exe, mode, *, sample=None, duration=SECONDS, expected_sha=None):
     cmd = (["wine"] if WINE else []) + [
         str(Path("probe.exe").resolve()), target, mode, str(duration)]
     markers, points, result = [], [], None
+    records, leaders = [], []
     # Stop a stalled probe. The workflow also caps the entire job.
     with subprocess.Popen(cmd, cwd=folder, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
@@ -122,10 +137,14 @@ def run_case(exe, mode, *, sample=None, duration=SECONDS, expected_sha=None):
                 if PROBE_LOG.fullmatch(line):
                     print(f"[{label}] {line[6:].decode('ascii')}", flush=True)
                     continue
+                if mode == "trace" and line.startswith(b"TRACE "):
+                    records.append(line)
                 if line in (b"MEASURE", b"FINISHED"):
                     markers.append(line)
                     if WINE:
                         points.append(sample_linux())
+                        if mode == "trace":
+                            leaders.append(leader_sample(points[-1]))
                 if line.startswith(b'{"status":'):
                     result = json.loads(line)
             child.wait()
@@ -145,6 +164,17 @@ def run_case(exe, mode, *, sample=None, duration=SECONDS, expected_sha=None):
         cpu, elapsed = result["cpu_seconds"], result["seconds"]
     cores = os.cpu_count() if WINE else result["logical_cpus"]
     core, machine = percentages(cpu, elapsed, cores, duration)
+    if mode == "trace":
+        if traces is None:
+            raise ValueError("Missing trace destination")
+        data = idle_trace.decode(records, label, WINE)
+        if WINE:
+            leader, _ = linux_times(leaders, os.sysconf("SC_CLK_TCK"))
+            if not 0 <= leader <= min(cpu, elapsed) + 0.1:
+                raise ValueError("Invalid Linux leader CPU time")
+            data["leader_seconds"] = leader
+        traces[label] = data
+        print(f"IDLE {label} {json.dumps(traces[label])}", flush=True)
     return "trackpad", (cpu, elapsed, cores, core, machine)
 
 
@@ -165,10 +195,12 @@ def report(cases, description, seconds, *, version="566d"):
     if WINE:
         subprocess.run(["wine", "wineboot.exe", "-i"], check=True, timeout=35)
     valid = 0
+    traces = {}
     for label, exe, digest, mode in cases:
         print(f"Testing {label}, SHA-256 {digest}", flush=True)
         try:
-            stage, stats = run_case(exe, mode, sample=label, duration=seconds, expected_sha=digest)
+            stage, stats = run_case(exe, mode, sample=label, duration=seconds,
+                                    expected_sha=digest, traces=traces)
         except (ValueError, OSError, subprocess.SubprocessError) as error:
             print(f"{label}: {error}", flush=True)
             stage, stats = "invalid sample", None
@@ -181,6 +213,8 @@ def report(cases, description, seconds, *, version="566d"):
                         f"{count} | {core:.2f}% | {total:.2f}% |")
         print(rows[-1], flush=True)
     rows.extend(["", f"One {seconds}-second sample per case. A failed launch has no CPU reading.", ""])
+    if traces:
+        rows.extend(idle_trace.table(traces))
     rows.extend(f"- {label} SHA-256 `{digest}`" for label, _, digest, _ in cases)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
         summary.write("\n".join(rows) + "\n")
