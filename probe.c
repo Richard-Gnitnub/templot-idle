@@ -64,7 +64,8 @@ static BOOL CALLBACK windows(HWND w, LPARAM param) {
 typedef struct {
     const View *view;
     HWND button;
-    int matches;
+    int candidates, matches;
+    BOOL details;
     ULONGLONG deadline;
 } Search;
 
@@ -78,27 +79,37 @@ static BOOL CALLBACK controls(HWND w, LPARAM param) {
     BOOL panel = !strcmp(kind, "Window") &&
         (!strcmp(s->view->caption, "O K") || !strcmp(s->view->caption, "OK"));
     if (!strcmp(kind, "Button") || panel) {
-        if (!SendMessageTimeoutA(w, WM_GETTEXT, sizeof text, (LPARAM)text,
-                                SMTO_ABORTIFHUNG | SMTO_BLOCK, 100, NULL)) {
-            if (!*s->view->caption) { s->matches = -1; return FALSE; }
-            return TRUE;
-        }
+        s->candidates++;
+        BOOL read = SendMessageTimeoutA(w, WM_GETTEXT, sizeof text, (LPARAM)text,
+                                       SMTO_ABORTIFHUNG | SMTO_BLOCK, 100, NULL) != 0;
         compact(text);
-        if (!strcmp(text, s->view->caption)) {
+        BOOL okLabel = !strcmp(text, "OK") || !strcmp(text, "&OK");
+        int id = GetDlgCtrlID(w);
+        if (s->details && s->candidates <= 10) {
+            const char *label = !read ? "unreadable" : !*text ? "blank" :
+                okLabel ? "OK" : !strcmp(text, s->view->caption) ? "expected" : "other";
+            fprintf(stderr, "PROBE control=%s id=%d label=%s\n",
+                    panel ? "panel" : "button", id, label);
+        }
+        if (!read || (!*s->view->caption && id == IDCANCEL)) return TRUE;
+        // Templot 566d on Windows Server 2022 reports ID 0 for its single OK.
+        BOOL nativeOK = !*s->view->caption && (id == 0 || id == IDOK) && okLabel;
+        if (!strcmp(text, s->view->caption) || nativeOK) {
             s->button = w;
             s->matches++;
-        } else if (!*s->view->caption) {
-            // Never dismiss a multi-choice notice.
-            s->matches = -1;
-            return FALSE;
         }
     }
     return TRUE;
 }
 
-static BOOL press(const View *v, ULONGLONG deadline) {
-    Search s = {v, NULL, 0, deadline};
+static BOOL press(const View *v, ULONGLONG deadline, BOOL details) {
+    Search s = {.view = v, .deadline = deadline, .details = details};
     EnumChildWindows(v->dialog, controls, (LPARAM)&s);
+    if (details)
+        fprintf(stderr, "PROBE stage=%s candidates=%d matches=%d\n",
+                v->stage, s.candidates, s.matches);
+    // Never dismiss a multi-choice notice, even if one button is OK.
+    if (!*v->caption && s.candidates != 1) return FALSE;
     if (s.matches != 1 || owner(s.button) != v->pid
         || !IsChild(v->dialog, s.button) || GetTickCount64() >= deadline)
         return FALSE;
@@ -120,8 +131,8 @@ static BOOL ready(const View *v) {
 }
 
 static HWND start_trackpad(PROCESS_INFORMATION *p, const char **stage) {
-    ULONGLONG deadline = GetTickCount64() + 32000, stable = 0;
-    HWND last = NULL, pad = NULL;
+    ULONGLONG start = GetTickCount64(), deadline = start + 32000, stable = 0, nextLog = 0;
+    HWND last = NULL, pad = NULL, observed = NULL;
     *stage = "startup";
     while (GetTickCount64() < deadline) {
         if (WaitForSingleObject(p->hProcess, 150) != WAIT_TIMEOUT) {
@@ -134,23 +145,44 @@ static HWND start_trackpad(PROCESS_INFORMATION *p, const char **stage) {
             if (v.pad != pad) {
                 stable = GetTickCount64();
                 pad = v.pad;
+                fprintf(stderr, "PROBE stage=trackpad focus=active settling_ms=2000\n");
             }
             if (GetTickCount64() - stable >= 2000) return pad;
             continue;
         }
         pad = NULL;
-        if (v.blocked) { *stage = "unexpected-dialog"; continue; }
         if (!v.dialog && v.panel && v.pad) {
             v.dialog = v.panel; v.stage = "panel"; v.caption = "&trackpad";
         }
+        *stage = v.blocked ? "unexpected-dialog" : v.dialog ? v.stage :
+                 v.pad ? "foreground" : "startup";
+        ULONGLONG now = GetTickCount64();
+        BOOL details = observed != v.dialog || now >= nextLog;
+        if (details) {
+            observed = v.dialog;
+            nextLog = now + 5000;
+            RECT r = {0};
+            if (v.dialog) GetWindowRect(v.dialog, &r);
+            fprintf(stderr, "PROBE elapsed_ms=%lu stage=%s size=%ldx%ld "
+                    "trackpad=%d panel=%d focus=%d\n", (unsigned long)(now - start),
+                    *stage, r.right - r.left, r.bottom - r.top, !!v.pad, !!v.panel,
+                    owner(GetForegroundWindow()) == p->dwProcessId);
+        }
+        if (v.blocked) continue;
         if (v.dialog) {
-            *stage = v.stage;
-            if (last != v.dialog && press(&v, deadline)) last = v.dialog;
+            if (last == v.dialog) {
+                if (details) fprintf(stderr, "PROBE action=waiting-for-close\n");
+            } else if (press(&v, deadline, details)) {
+                last = v.dialog;
+                fprintf(stderr, "PROBE stage=%s action=click-posted\n", *stage);
+            } else if (details) {
+                fprintf(stderr, "PROBE action=no-click\n");
+            }
         } else if (v.pad) {
-            *stage = "foreground";
             SetForegroundWindow(v.pad);
         }
     }
+    fprintf(stderr, "PROBE timeout_ms=32000 stage=%s\n", *stage);
     return NULL;
 }
 

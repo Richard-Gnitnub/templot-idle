@@ -28,6 +28,8 @@ The graphical trackpad is present in all three cases. Linux uses Wine and a virt
 
 **One core** is the easiest column to compare. A process using one full logical CPU shows 100% there. On a four-CPU machine it shows 25% under **Whole machine**. A failed startup, missing process or lost focus gives **Inconclusive** and fails the job. A zero reading means the counter registered no extra time during that sample.
 
+If a launch stalls, open the job log and search for `[console]`, `[hidden]` or `[detached]`. Each shows the startup stage, window size, button IDs and actions. `click-posted` means the probe sent a click. `waiting-for-close` means the window was still open. The probe logs label categories without copying dialog text or screenshots.
+
 Compare modes within each job first. A difference is a lead for further testing. These launches do not reproduce the Lazarus IDE, change the executable to a GUI build or establish the cause of an idle loop. Hosted desktops and Wine can differ from a modeller's PC.
 
 ## Scope and checks

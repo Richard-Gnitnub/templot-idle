@@ -1,8 +1,9 @@
 """Offline self-checks. No network, Templot installation or CPU test."""
 
 import hashlib
+import io
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -45,6 +46,46 @@ class MeasurementTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 measure.verify(path, digest)
 
+    def test_extractor_uses_native_path_separator(self):
+        # Windows innoextract 1.9 silently skips a forward-slash filter.
+        for wine, root, pattern in (
+            (False, PureWindowsPath(r"C:\temp"), r"app\templot_5.exe"),
+            (True, PurePosixPath("/tmp"), "app/templot_5.exe"),
+        ):
+            with self.subTest(wine=wine), patch.object(measure, "WINE", wine), \
+                    patch.object(measure, "fetch"), patch.object(measure, "ZipFile"), \
+                    patch.object(measure.subprocess, "run") as run, \
+                    patch.object(measure, "verify") as verify:
+                exe = measure.prepare(root)
+                args = run.call_args.args[0]
+                self.assertEqual(str(args[args.index("-I") + 1]), pattern)
+                self.assertEqual(exe, root / "app" / "templot_5.exe")
+                verify.assert_called_once_with(exe, measure.EXE_SHA)
+
     def test_local_run_refused(self):
         with patch.dict(os.environ, {}, clear=True), self.assertRaises(SystemExit):
             measure.main()
+
+    def test_notice_log_excludes_free_text_and_never_counts_as_a_sample(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+            measure.subprocess, "Popen"
+        ) as launch, patch("sys.stdout", new_callable=io.StringIO) as log:
+            exe = Path(folder) / "app" / "templot_5.exe"
+            exe.parent.mkdir()
+            exe.write_bytes(b"fixture")
+            child = launch.return_value.__enter__.return_value
+            child.returncode = 0
+            child.stdout = [
+                b"private dialog text\r\n",
+                b"PROBE title=private\r\n",
+                b"PROBE title=Templot private data\r\n",
+                b"PROBE control=button id=1 label=OK\r\n",
+                b"PROBE timeout_ms=32000 stage=notice\r\n",
+                b'{"status":"inconclusive","mode":"hidden","stage":"notice","error":0}\n',
+            ]
+            with patch.object(measure, "EXE_SHA", hashlib.sha256(b"fixture").hexdigest()):
+                self.assertEqual(measure.run_case(exe, "hidden"), ("notice", None))
+            self.assertEqual(log.getvalue().splitlines(), [
+                "[hidden] control=button id=1 label=OK",
+                "[hidden] timeout_ms=32000 stage=notice",
+            ])
