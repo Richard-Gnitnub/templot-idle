@@ -1,4 +1,4 @@
-// Measure one fresh Templot 566d process on a disposable CI desktop.
+// Measure one fresh Templot process on a disposable CI desktop.
 #define _WIN32_WINNT 0x0601
 #include <windows.h>
 #include <stdio.h>
@@ -136,6 +136,9 @@ static HWND start_trackpad(PROCESS_INFORMATION *p, const char **stage) {
     *stage = "startup";
     while (GetTickCount64() < deadline) {
         if (WaitForSingleObject(p->hProcess, 150) != WAIT_TIMEOUT) {
+            DWORD code;
+            if (GetExitCodeProcess(p->hProcess, &code))
+                fprintf(stderr, "PROBE stage=early-exit exit_code=%lu\n", (unsigned long)code);
             *stage = "early-exit";
             return NULL;
         }

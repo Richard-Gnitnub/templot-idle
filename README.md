@@ -1,20 +1,31 @@
 # Templot idle CPU
 
-Does Templot 566d use more CPU when started without a console? Choose between two tests. One changes how Templot starts. The other changes a single Windows setting in a disposable copy. It runs on GitHub-hosted machines. You can leave your own Templot installation closed.
+Does Templot use more CPU at idle without a console? The 564G comparison uses two builds compiled from source. The two 566d tests use the existing installer. GitHub-hosted machines run the measurements. You can leave your own Templot closed.
 
 [Martin’s question on Templot Club](https://85a.uk/templot/club/index.php?threads/model-context-protocol-mcp-some-help-from-ai.1697/post-25828) prompted this experiment.
 
 ## Run a comparison
 
 1. Open [Actions → Templot idle CPU](https://github.com/Richard-Gnitnub/templot-idle/actions/workflows/idle.yml).
-2. Select **Run workflow**. Choose **Launch-options** or **Subsystem**, then **Windows**, **Linux-Wine** or **Both**.
+2. Select **Run workflow**. For 566d, choose **Launch-options** or **Subsystem**. For a staged 564G pair, choose **Source-564G**. Choose **Windows**, **Linux-Wine** or **Both**.
 3. Open the run and read each job's table on the **Summary** page. The measurements also appear in the job log.
 
-Only people with write access can start the workflow here. Windows is the default. Each selected system gets one job with a **five-minute limit**. Both together can use up to ten runner minutes. There are no scheduled, push or pull request runs. One comparison runs at a time. No automatic job retries or uploaded files.
+Only people with write access can start the workflow here. Windows is the default. Each selected system gets one job with a **five-minute limit**. Both together can use up to ten runner minutes. There are no scheduled, push or pull request runs. One comparison runs at a time. No automatic job retries. The jobs upload no artifacts.
 
 ## What the tests measure
 
 Each launch starts in a fresh folder. The helper opens the trackpad, handles known startup notices and waits for an active, idle trackpad to settle for two seconds. It times the Templot process and checks that the same trackpad is still active afterwards.
+
+### Source-564G
+
+Both programs start with the same [564G code files](https://85a.uk/templot/club/index.php?threads/564g-code-files.1602/). Both check `System.IsConsole` before writing the startup reminder or minimising the console. The idle code is unchanged. Both use the Default build mode, Free Pascal 3.2.2, Lazarus 4.2 libraries and the Win64 target. Only the compiler setting changes.
+
+* **Console** (`-WC`) starts with a console and the graphical trackpad.
+* **GUI** (`-WG`) starts with the graphical trackpad alone.
+
+The maintainer stages the pair temporarily. Each job checks the archive, both file fingerprints and their Windows subsystem settings. Both use default launch flags. The order is console, GUI, GUI, console. Each idle sample lasts 20 seconds.
+
+**Source-564G needs fresh staging for another run.** The temporary download link expires. The workflow stops if the files are missing or different. The 566d tests remain available independently.
 
 ### Subsystem
 
@@ -42,10 +53,10 @@ The graphical trackpad is present in all three cases. Linux uses Wine and a virt
 
 If a launch stalls, open the job log and search for `[console]`, `[hidden]` or `[detached]`. Each shows the startup stage, window size, button IDs and actions. `click-posted` means the probe sent a click. `waiting-for-close` means the window was still open. The probe logs label categories without copying dialog text or screenshots.
 
-Compare modes within each job first. A difference is a lead for further testing. Neither test reproduces the Lazarus IDE or establishes the cause of an idle loop. Hosted desktops and Wine can differ from a modeller's PC.
+Compare modes within each job first. A difference is a lead for further testing. These tests do not reproduce the Lazarus IDE or establish the cause of an idle loop. Hosted desktops and Wine can differ from a modeller's PC.
 
 ## Scope and checks
 
-The runner downloads the installer linked by Martin, verifies its SHA-256 and extracts only `templot_5.exe` with [innoextract](https://constexpr.org/innoextract/). It checks the executable's SHA-256 before launch. The program may show update or printer notices in this minimal setup. The repository contains no Templot files, track plans or screen captures. The test runs as an independent community investigation.
+For 566d, the runner downloads the installer linked by Martin, verifies its SHA-256 and extracts only `templot_5.exe` with [innoextract](https://constexpr.org/innoextract/). It checks the executable's SHA-256 before launch. The program may show update or printer notices in this minimal setup. The repository contains no Templot files, track plans or screen captures. The test runs as an independent community investigation.
 
-Run `python -B -m unittest -v` for offline checks. The measurement script expects a manually dispatched GitHub-hosted job. Version changes require a new file review and new fingerprints in [measure.py](measure.py) and [compare.py](compare.py).
+Run `python -B -m unittest -v` for offline checks. The measurement script expects a manually dispatched GitHub-hosted job. Version changes require a new file review and new fingerprints in the relevant script, [measure.py](measure.py), [compare.py](compare.py) or [builds.py](builds.py).

@@ -1,4 +1,4 @@
-"""One bounded 566d comparison per disposable GitHub-hosted runner."""
+"""One bounded comparison per disposable GitHub-hosted runner."""
 
 import hashlib
 import json
@@ -23,7 +23,7 @@ MODES = ("console", "hidden", "detached")
 SECONDS = 8
 PROBE_LOG = re.compile(
     rb"PROBE(?: (?:stage|control|id|label|candidates|matches|action|size|trackpad|"
-    rb"panel|focus|elapsed_ms|settling_ms|timeout_ms)=[a-zA-Z0-9_-]+)+"
+    rb"panel|focus|elapsed_ms|settling_ms|timeout_ms|exit_code)=[a-zA-Z0-9_-]+)+"
 )
 
 
@@ -155,11 +155,11 @@ def require_hosted():
         raise SystemExit("Use Run workflow on a GitHub-hosted runner.")
 
 
-def report(cases, description, seconds):
+def report(cases, description, seconds, *, version="566d"):
     """Use identical setup and reporting for the launch and paired comparisons."""
     require_hosted()
     platform = "Ubuntu / Wine" if WINE else "Windows"
-    rows = [f"## Templot 566d on {platform}", "", description, "",
+    rows = [f"## Templot {version} on {platform}", "", description, "",
             "| Case | Result | CPU s | Elapsed s | Logical CPUs | One core | Whole machine |",
             "|---|---|---:|---:|---:|---:|---:|"]
     if WINE:

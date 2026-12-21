@@ -1,13 +1,13 @@
 name: Templot idle CPU
-run-name: Templot 566d · ${{ inputs.experiment }} · ${{ inputs.platform }}
+run-name: Templot · ${{ inputs.experiment }} · ${{ inputs.platform }}
 
 on:
   workflow_dispatch:
     inputs:
       experiment:
-        description: Compare launch options or the Windows subsystem setting
+        description: Compare 566d launch options, the 566d subsystem, or two staged 564G builds
         type: choice
-        options: [Launch-options, Subsystem]
+        options: [Launch-options, Subsystem, Source-564G]
         default: Launch-options
         required: true
       platform:
@@ -39,8 +39,14 @@ jobs:
         run: |
           gcc -std=c11 -O2 -Wall -Wextra test_notice.c -o test_notice.exe -luser32
           .\test_notice.exe
+      - name: Verify private 564G builds
+        if: inputs.experiment == 'Source-564G'
+        env:
+          IDLE_RUNNER: ${{ runner.environment }}
+          PAIR_URL: ${{ secrets.TEMPLOT_564G_PAIR_URL }}
+        run: python -B builds.py fetch
       - name: Measure on Windows
-        run: python -B ${{ inputs.experiment == 'Subsystem' && 'compare.py' || 'measure.py' }}
+        run: python -B ${{ inputs.experiment == 'Source-564G' && 'builds.py' || inputs.experiment == 'Subsystem' && 'compare.py' || 'measure.py' }}
         env:
           IDLE_RUNNER: ${{ runner.environment }}
 
@@ -59,6 +65,12 @@ jobs:
           sudo apt-get install -y --no-install-recommends wine64 wine xvfb xauth innoextract gcc-mingw-w64-x86-64-posix
           wine --version
           x86_64-w64-mingw32-gcc-posix -std=c11 -O2 -Wall -Wextra probe.c -o probe.exe -luser32
+      - name: Verify private 564G builds
+        if: inputs.experiment == 'Source-564G'
+        env:
+          IDLE_RUNNER: ${{ runner.environment }}
+          PAIR_URL: ${{ secrets.TEMPLOT_564G_PAIR_URL }}
+        run: python3 -B builds.py fetch
       - name: Measure on a private display
         env:
           IDLE_RUNNER: ${{ runner.environment }}
@@ -66,4 +78,4 @@ jobs:
           WINEARCH: win64
           WINEDEBUG: '-all'
           WINEDLLOVERRIDES: 'mscoree,mshtml,winemenubuilder.exe='
-        run: xvfb-run -a -s "-screen 0 1280x900x24 -nolisten tcp" python3 -B ${{ inputs.experiment == 'Subsystem' && 'compare.py' || 'measure.py' }}
+        run: xvfb-run -a -s "-screen 0 1280x900x24 -nolisten tcp" python3 -B ${{ inputs.experiment == 'Source-564G' && 'builds.py' || inputs.experiment == 'Subsystem' && 'compare.py' || 'measure.py' }}
