@@ -47,9 +47,11 @@ def prepare(root):
         fetch(EXTRACTOR, package, EXTRACTOR_SHA)
         with ZipFile(package) as z:
             extract = z.extract("innoextract.exe", root)
-    subprocess.run([extract, "-s", "-e", "-I", "app/templot_5.exe", setup],
-                   cwd=root, check=True, timeout=20)
     exe = root / "app" / "templot_5.exe"
+    # Windows innoextract requires backslashes even for an archive filter.
+    pattern = str(exe.relative_to(root))
+    subprocess.run([extract, "-s", "-e", "-I", pattern, setup],
+                   cwd=root, check=True, timeout=20)
     verify(exe, EXE_SHA)
     return exe
 

@@ -2,7 +2,7 @@
 
 import hashlib
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -44,6 +44,22 @@ class MeasurementTests(unittest.TestCase):
             path.write_bytes(b"Original")
             with self.assertRaises(ValueError):
                 measure.verify(path, digest)
+
+    def test_extractor_uses_native_path_separator(self):
+        # Windows innoextract 1.9 silently skips a forward-slash filter.
+        for wine, root, pattern in (
+            (False, PureWindowsPath(r"C:\temp"), r"app\templot_5.exe"),
+            (True, PurePosixPath("/tmp"), "app/templot_5.exe"),
+        ):
+            with self.subTest(wine=wine), patch.object(measure, "WINE", wine), \
+                    patch.object(measure, "fetch"), patch.object(measure, "ZipFile"), \
+                    patch.object(measure.subprocess, "run") as run, \
+                    patch.object(measure, "verify") as verify:
+                exe = measure.prepare(root)
+                args = run.call_args.args[0]
+                self.assertEqual(str(args[args.index("-I") + 1]), pattern)
+                self.assertEqual(exe, root / "app" / "templot_5.exe")
+                verify.assert_called_once_with(exe, measure.EXE_SHA)
 
     def test_local_run_refused(self):
         with patch.dict(os.environ, {}, clear=True), self.assertRaises(SystemExit):
