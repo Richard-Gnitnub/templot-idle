@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -20,6 +21,10 @@ EXTRACTOR_SHA = "6989342c9b026a00a72a38f23b62a8e6a22cc5de69805cf47d68ac2fec99306
 WINE = sys.platform == "linux"
 MODES = ("console", "hidden", "detached")
 SECONDS = 8
+PROBE_LOG = re.compile(
+    rb"PROBE(?: (?:stage|control|id|label|candidates|matches|action|size|trackpad|"
+    rb"panel|focus|elapsed_ms|settling_ms|timeout_ms)=[a-zA-Z0-9_-]+)+"
+)
 
 
 def verify(path, expected):
@@ -112,6 +117,10 @@ def run_case(exe, mode):
         try:
             for raw in child.stdout:
                 line = raw.strip()
+                # Forward only structured probe diagnostics to the public log.
+                if PROBE_LOG.fullmatch(line):
+                    print(f"[{mode}] {line[6:].decode('ascii')}", flush=True)
+                    continue
                 if line in (b"MEASURE", b"FINISHED"):
                     markers.append(line)
                     if WINE:
@@ -122,9 +131,11 @@ def run_case(exe, mode):
         finally:
             timer.cancel()
     if child.returncode or not result or result["mode"] != mode:
+        print(f"[{mode}] probe exit={child.returncode} result={bool(result)}", flush=True)
         return "probe failed", None
     if result["status"] != "ok" or not result["foreground"] or result["stage"] != "trackpad":
-        return f'{result["stage"]} (error {result["error"]})', None
+        error = f' (error {result["error"]})' if result["error"] else ""
+        return result["stage"] + error, None
     if markers != [b"MEASURE", b"FINISHED"]:
         return "invalid measurement markers", None
     if WINE:

@@ -28,6 +28,10 @@ jobs:
           persist-credentials: false
       - run: python -B -m unittest -v
       - run: gcc -std=c11 -O2 -Wall -Wextra probe.c -o probe.exe -luser32
+      - name: Check single-button notices
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra test_notice.c -o test_notice.exe -luser32
+          .\test_notice.exe
       - run: python -B measure.py
         env:
           IDLE_RUNNER: ${{ runner.environment }}

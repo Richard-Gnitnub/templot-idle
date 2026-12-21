@@ -1,6 +1,7 @@
 """Offline self-checks. No network, Templot installation or CPU test."""
 
 import hashlib
+import io
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import tempfile
@@ -64,3 +65,27 @@ class MeasurementTests(unittest.TestCase):
     def test_local_run_refused(self):
         with patch.dict(os.environ, {}, clear=True), self.assertRaises(SystemExit):
             measure.main()
+
+    def test_notice_log_excludes_free_text_and_never_counts_as_a_sample(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+            measure.subprocess, "Popen"
+        ) as launch, patch("sys.stdout", new_callable=io.StringIO) as log:
+            exe = Path(folder) / "app" / "templot_5.exe"
+            exe.parent.mkdir()
+            exe.write_bytes(b"fixture")
+            child = launch.return_value.__enter__.return_value
+            child.returncode = 0
+            child.stdout = [
+                b"private dialog text\r\n",
+                b"PROBE title=private\r\n",
+                b"PROBE title=Templot private data\r\n",
+                b"PROBE control=button id=1 label=OK\r\n",
+                b"PROBE timeout_ms=32000 stage=notice\r\n",
+                b'{"status":"inconclusive","mode":"hidden","stage":"notice","error":0}\n',
+            ]
+            with patch.object(measure, "EXE_SHA", hashlib.sha256(b"fixture").hexdigest()):
+                self.assertEqual(measure.run_case(exe, "hidden"), ("notice", None))
+            self.assertEqual(log.getvalue().splitlines(), [
+                "[hidden] control=button id=1 label=OK",
+                "[hidden] timeout_ms=32000 stage=notice",
+            ])
