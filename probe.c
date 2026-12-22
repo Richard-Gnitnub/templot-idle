@@ -271,13 +271,19 @@ static BOOL reader_delta(const ULONGLONG first[READER_USED], ULONGLONG last[READ
     return TRUE;
 }
 
+#include "lazarus.h"
+
 int main(int argc, char **argv) {
-    if (argc != 4) return 2;
+    if (argc != 4 && argc != 5) return 2;
+    BOOL use_ide = !strcmp(argv[2], "ide") || !strcmp(argv[2], "debug");
+    if (use_ide != (argc == 5)) return 2;
+    PROCESS_INFORMATION ide = {0};
     char *end;
     long seconds = strtol(argv[3], &end, 10);
     if (*end || seconds < 1 || seconds > 30) return 2;
     DWORD flags;
-    BOOL reader = !strcmp(argv[2], "reader");
+    BOOL compare = use_ide || !strcmp(argv[2], "direct");
+    BOOL reader = compare || !strcmp(argv[2], "reader");
     BOOL trace = reader || !strcmp(argv[2], "trace");
     if (!strcmp(argv[2], "console")) flags = CREATE_NEW_CONSOLE;
     else if (!strcmp(argv[2], "hidden")) flags = CREATE_NO_WINDOW;
@@ -321,14 +327,31 @@ int main(int argc, char **argv) {
         si.dwFlags = STARTF_USESTDHANDLES;
         si.hStdInput = si.hStdOutput = si.hStdError = sink;
     }
-    if (!CreateProcessA(argv[1], NULL, NULL, NULL, flags == DETACHED_PROCESS,
-                        flags, NULL, NULL, &si, &p)) {
+    if (use_ide) {
+        if (!launch_ide(argv[4], argv[1], &ide, &p, &stage)) goto result;
+    } else if (!CreateProcessA(argv[1], NULL, NULL, NULL, flags == DETACHED_PROCESS,
+                               flags, NULL, NULL, &si, &p)) {
         error = GetLastError();
         goto result;
     }
     if (!trace) CloseHandle(p.hThread);
     HWND pad = start_trackpad(&p, &stage);
     if (!pad) goto cleanup;
+    if (use_ide) {
+        stage = "ide-trackpad";
+        DWORD pid = 0;
+        p.dwThreadId = GetWindowThreadProcessId(pad, &pid);
+        if (pid != p.dwProcessId || !p.dwThreadId) goto cleanup;
+        p.hThread = OpenThread(THREAD_QUERY_INFORMATION, FALSE, p.dwThreadId);
+        if (!p.hThread || GetProcessIdOfThread(p.hThread) != pid) goto cleanup;
+    }
+    if (compare) {
+        stage = "debugger-check";
+        BOOL debugged = FALSE;
+        if (!CheckRemoteDebuggerPresent(p.hProcess, &debugged)) goto cleanup;
+        fprintf(stderr, "PROBE stage=%s\n", debugged ? "debugger-present" : "debugger-absent");
+        if (!!debugged != !strcmp(argv[2], "debug")) goto cleanup;
+    }
     if (trace) {
         stage = "trace-map";
         mapping = trace_open(p.dwProcessId, FALSE);
@@ -400,7 +423,7 @@ cleanup:
     if (worker) CloseHandle(worker);
     if (reader_map) UnmapViewOfFile((const void *)reader_map);
     if (mapping) UnmapViewOfFile((const void *)mapping);
-    if (trace) CloseHandle(p.hThread);
+    if (trace && p.hThread) CloseHandle(p.hThread);
     if (elapsed > 0) Sleep(250); // Keep /proc available for the final tick count.
     if (WaitForSingleObject(p.hProcess, 0) == WAIT_TIMEOUT)
         TerminateProcess(p.hProcess, 0);
@@ -409,6 +432,14 @@ cleanup:
     }
     CloseHandle(p.hProcess);
 result:
+    if (ide.hProcess) {
+        if (WaitForSingleObject(ide.hProcess, 0) == WAIT_TIMEOUT)
+            TerminateProcess(ide.hProcess, 0);
+        if (WaitForSingleObject(ide.hProcess, 2500) != WAIT_OBJECT_0) {
+            stage = "ide-cleanup"; ok = FALSE;
+        }
+        CloseHandle(ide.hProcess);
+    }
     if (sink != INVALID_HANDLE_VALUE) CloseHandle(sink);
     if (ok && trace) {
         fputs("TRACE", stderr);

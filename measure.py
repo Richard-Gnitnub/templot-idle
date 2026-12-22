@@ -14,6 +14,7 @@ import time
 from zipfile import ZipFile
 
 import idle_trace
+import launch
 import reader
 
 INSTALLER = "https://c7514493.myzen.co.uk/downloads/templot_566d_setup.exe"
@@ -112,7 +113,8 @@ def percentages(cpu, elapsed, cores, duration=SECONDS):
 
 def run_case(exe, mode, *, sample=None, duration=SECONDS, expected_sha=None, traces=None):
     label = sample or mode
-    folder = exe.parent.parent / label / "TEMPLOT_DEV"
+    comparison = mode in launch.MODES
+    folder = exe.parent.parent / ("current" if comparison else label) / "TEMPLOT_DEV"
     for name in ("BOX-FILES", "SHAPE-FILES", "CUSTOM-3D-FILES", "STL-FILES-RAW",
                  "STL-FILES-FIXED", "IMAGE-FILES", "EMF-FILES", "PDF-FILES",
                  "SKETCHBOARD-FILES", "internal/dpi", "internal/dxf",
@@ -124,10 +126,17 @@ def run_case(exe, mode, *, sample=None, duration=SECONDS, expected_sha=None, tra
     target = "Z:" + str(app).replace("/", "\\") if WINE else str(app)
     cmd = (["wine"] if WINE else []) + [
         str(Path("probe.exe").resolve()), target, mode, str(duration)]
+    if comparison:
+        ide = exe.parent / "app"
+        verify(ide / "lazarus.exe", launch.IDE_SHA)
+        launch.configure(ide, folder, folder / "pcp", mode == "debug", label.startswith("console-"))
+        if mode != "direct":
+            cmd.append(str(ide / "lazarus.exe"))
     markers, points, result = [], [], None
     records, leaders = [], []
     reader_lines, workers = [], []
-    trace = mode in ("trace", "reader")
+    read_input = comparison or mode == "reader"
+    trace = read_input or mode == "trace"
     # Stop a stalled probe. The workflow also caps the entire job.
     with subprocess.Popen(cmd, cwd=folder, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
@@ -142,7 +151,7 @@ def run_case(exe, mode, *, sample=None, duration=SECONDS, expected_sha=None, tra
                     continue
                 if trace and line.startswith(b"TRACE "):
                     records.append(line)
-                if mode == "reader" and line.startswith(b"READER "):
+                if read_input and line.startswith(b"READER "):
                     reader_lines.append(line)
                 if line in (b"MEASURE", b"FINISHED"):
                     markers.append(line)
@@ -150,7 +159,7 @@ def run_case(exe, mode, *, sample=None, duration=SECONDS, expected_sha=None, tra
                         points.append(sample_linux())
                         if trace:
                             leaders.append(leader_sample(points[-1]))
-                        if mode == "reader":
+                        if read_input:
                             try:
                                 workers.append(reader.sample_linux(points[-1]))
                             except ValueError:
@@ -160,12 +169,23 @@ def run_case(exe, mode, *, sample=None, duration=SECONDS, expected_sha=None, tra
             child.wait()
         finally:
             timer.cancel()
+    if comparison:
+        log = folder / "ide.log"
+        evidence = log.read_bytes() if log.exists() else b""
+        flags = [name for name in ("DoOpenProjectFile", "DoRunProjectWithoutDebug",
+                                   "DoRunProjectWithDebug", "Debugger=TFpDebugDebugger")
+                 if name.encode() in evidence]
+        print(f"[{label}] IDE markers {flags}", flush=True)
     if child.returncode or not result or result["mode"] != mode:
         print(f"[{label}] probe exit={child.returncode} result={bool(result)}", flush=True)
         return "probe failed", None
     if result["status"] != "ok" or not result["foreground"] or result["stage"] != "trackpad":
         error = f' (error {result["error"]})' if result["error"] else ""
         return result["stage"] + error, None
+    if comparison:
+        verify(app, expected_sha)
+        launch.verify_route(evidence, mode)
+        print(f"[{label}] verified target and launch method", flush=True)
     if markers != [b"MEASURE", b"FINISHED"]:
         return "invalid measurement markers", None
     if WINE:
@@ -183,7 +203,7 @@ def run_case(exe, mode, *, sample=None, duration=SECONDS, expected_sha=None, tra
             if not 0 <= leader <= min(cpu, elapsed) + 0.1:
                 raise ValueError("Invalid Linux leader CPU time")
             data["leader_seconds"] = leader
-        if mode == "reader":
+        if read_input:
             counters = reader.decode(reader_lines)
             print(f"READER {label} {json.dumps(counters)}", flush=True)
             print(f"PROCESS {label} {cpu} {elapsed} {cores}", flush=True)
@@ -237,6 +257,8 @@ def report(cases, description, seconds, *, version="566d"):
             rows.append(f"| {label} | {stage} | {cpu:.3f} | {duration:.3f} | "
                         f"{count} | {core:.2f}% | {total:.2f}% |")
         print(rows[-1], flush=True)
+        if mode in launch.MODES:
+            launch.retire_sample(exe.parent.parent, label)
     rows.extend(["", f"One {seconds}-second sample per case. A failed launch has no CPU reading.", ""])
     if traces:
         rows.extend(idle_trace.table(traces))

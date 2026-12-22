@@ -7,7 +7,7 @@ on:
       experiment:
         description: Choose the installer, source build or instrumented idle test
         type: choice
-        options: [Launch-options, Subsystem, Source-564G, Trace-564G, Outline-564G, Reader-564G]
+        options: [Launch-options, Subsystem, Source-564G, Trace-564G, Outline-564G, Reader-564G, Lazarus-564G]
         default: Launch-options
         required: true
       platform:
@@ -54,7 +54,7 @@ jobs:
           IDLE_RUNNER: ${{ runner.environment }}
 
   wine:
-    if: inputs.platform == 'Linux-Wine' || inputs.platform == 'Both'
+    if: inputs.experiment != 'Lazarus-564G' && (inputs.platform == 'Linux-Wine' || inputs.platform == 'Both')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

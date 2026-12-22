@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from zipfile import ZipFile
 
 from compare import win64_subsystem
+import launch
 import measure
 
 
@@ -24,10 +25,11 @@ TRIMMED_SHA = "a5a95c16208b77512ef95242ed3614841e0735b3ba7d4081f8af21a721e225ff"
 READER_ZIP_SHA = "a46dc0b29e6bcb27304ee1a3ad010fd90fd2dfac1af88123a0c94dbc4bab983f"
 READER_CONSOLE_SHA = "117877e2794e2b41d160e4112f8445b01352159bf64cd18015fe196433e3094b"
 READER_GUI_SHA = "81ea99d514158748543b6a7133fdddf9c43fa40a12e2ed3e5d885bccd421a65c"
+LAUNCH_ZIP_SHA = "07cecbf93581a9a5f392a4a121b249fc3d298b8ce8420992fea8c4186c021f83"
 SECONDS = 20
 
 
-def download(url, archive, *, trace=False, outline=False, reader=False):
+def download(url, archive, *, trace=False, outline=False, reader=False, ide=False):
     # The short-lived URL stays out of command lines, logs and the probe step.
     try:
         link = urlsplit(url)
@@ -40,8 +42,9 @@ def download(url, archive, *, trace=False, outline=False, reader=False):
             response = conn.getresponse()
             if response.status != 200:
                 raise ValueError
-            data = response.read(25000001)
-            if len(data) > 25000000:
+            limit = 27_458_811 if ide else 25_000_000
+            data = response.read(limit + 1)
+            if len(data) > limit:
                 raise ValueError
         finally:
             conn.close()
@@ -51,7 +54,9 @@ def download(url, archive, *, trace=False, outline=False, reader=False):
     expected = TRACE_ZIP_SHA if trace else ZIP_SHA
     if outline:
         expected = OUTLINE_ZIP_SHA
-    measure.verify(archive, READER_ZIP_SHA if reader else expected)
+    if reader:
+        expected = READER_ZIP_SHA
+    measure.verify(archive, LAUNCH_ZIP_SHA if ide else expected)
 
 
 def prepare_pair(folder, *, trace=False, outline=False, reader=False):
@@ -92,6 +97,29 @@ def fetch(folder, *, trace=False, outline=False, reader=False):
     print(f"Verified {len(expected)} 564G builds and their console and GUI subsystems.")
 
 
+def verify_launch(folder):
+    measure.verify(folder / "app" / "lazarus.exe", launch.IDE_SHA)
+    for name, digest, subsystem in [("gui.exe", READER_GUI_SHA, 2),
+                                    ("console.exe", READER_CONSOLE_SHA, 3)]:
+        exe = folder / name
+        measure.verify(exe, digest)
+        if win64_subsystem(exe.read_bytes()) != subsystem:
+            raise ValueError("Unexpected launch target subsystem")
+
+
+def fetch_launch(folder):
+    folder.mkdir(parents=True)
+    archive = folder / "launch.zip"
+    download(os.environ.pop("PAIR_URL", ""), archive, ide=True)
+    # Extract only after the complete, fixed archive has passed SHA-256 validation.
+    with ZipFile(archive) as package:
+        package.extractall(folder)
+    verify_launch(folder)
+    ide = folder / "app"
+    (ide / launch.BIN / "fpc.cfg").write_text(f"-Fu{ide / launch.RTL}\n")
+    print("Verified Lazarus 4.2 and both instrumented Templot builds.")
+
+
 def main():
     measure.require_hosted()
     experiment = os.getenv("IDLE_EXPERIMENT")
@@ -99,6 +127,17 @@ def main():
     outline = experiment == "Outline-564G"
     reader = experiment == "Reader-564G"
     folder = Path(os.environ["RUNNER_TEMP"]) / "templot-564g" / "builds"
+    if experiment == "Lazarus-564G":
+        if sys.platform != "win32":
+            raise SystemExit("This comparison needs the Windows runner.")
+        if sys.argv[1:] == ["fetch"]:
+            fetch_launch(folder)
+            return
+        verify_launch(folder)
+        cases = launch.cases(folder, READER_GUI_SHA, READER_CONSOLE_SHA)
+        measure.report(cases, "Direct launch, Lazarus 4.2 F9 without debugging (ide) "
+                       "and F9 with FpDebug (debug).", 10, version="564G")
+        return
     if sys.argv[1:] == ["fetch"]:
         folder.parent.mkdir()
         fetch(folder, trace=trace, outline=outline, reader=reader)
