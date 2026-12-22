@@ -58,6 +58,33 @@ class LaunchTests(unittest.TestCase):
                 launch.verify_route(log, mode)
 
     def test_experiment_checks_every_launch_in_the_same_empty_directory(self):
+        seen = self.simulate_launches("Lazarus-564G")
+        self.assertEqual(seen, [(False, "direct"), (False, "ide"), (False, "debug"),
+                                (True, "direct"), (True, "ide"),
+                                (False, "debug"), (False, "ide"), (False, "direct")])
+
+    def test_hidden_parent_selects_input_and_preserves_gui_target(self):
+        seen = self.simulate_launches("Hidden-input-564G")
+        self.assertEqual(seen, [
+            (False, "ide", "console"), (False, "ide", "nul"),
+            (False, "ide", "nul"), (False, "ide", "console"),
+            (False, "direct", "console"), (False, "direct", "nul"),
+            (True, "direct", "nul"), (True, "direct", "console")])
+
+    def test_parent_checks_distinguish_unattached_from_missing_evidence(self):
+        records = [b"PROBE stage=console-hidden", b"PROBE stage=input-console",
+                   b"PARENT f9 1 0 -1", b"PARENT start 1 0 0", b"PARENT end 1 0 0"]
+        parent = launch.check_parent(records, "ide", "console")
+        self.assertEqual(parent["attached"]["start"], {"ide": 0, "templot": 0})
+        for lines in (records[:-1], records[1:], records + [records[-1]],
+                      records[:-1] + [b"PARENT end 0 0 0"],
+                      records[:-1] + [b"PARENT start 1 0 0"]):
+            with self.subTest(lines=lines), self.assertRaises(ValueError):
+                launch.check_parent(lines, "ide", "console")
+        with self.assertRaises(ValueError):
+            launch.check_parent(records, "ide", "nul")
+
+    def simulate_launches(self, experiment):
         seen = []
         folder = self.root.parent / "current" / "TEMPLOT_DEV"
 
@@ -66,7 +93,11 @@ class LaunchTests(unittest.TestCase):
             target, mode, seconds = cmd[1:4]
             self.assertEqual(Path(target), folder / "templot_5.exe")
             self.assertEqual(seconds, "10")
-            self.assertEqual(cmd[4:], [] if mode == "direct" else [str(self.ide / "lazarus.exe")])
+            hidden = experiment == "Hidden-input-564G"
+            tail = [] if mode == "direct" else [str(self.ide / "lazarus.exe")]
+            if hidden:
+                tail.append(cmd[-1])
+            self.assertEqual(cmd[4:], tail)
             self.assertFalse((cwd / "ide.log").exists())
             opts = ET.parse(cwd / "launch.lpi").find("CompilerOptions")
             self.assertEqual(opts.find("Target/Filename").get("Value"), "templot_5.exe")
@@ -74,21 +105,27 @@ class LaunchTests(unittest.TestCase):
             self.assertEqual(opts.find(".//RunWithoutDebug").get("Value"), str(mode != "debug"))
             console = Path(target).read_bytes() == image(3)
             self.assertEqual(opts.find(".//GraphicApplication").get("Value"), str(not console))
-            seen.append((console, mode))
+            seen.append((console, mode, cmd[-1]) if hidden else (console, mode))
+            parent = []
+            if hidden:
+                parent = [b"PROBE stage=console-hidden", b"PROBE stage=input-" + cmd[-1].encode()]
+                if mode == "ide":
+                    parent.append(b"PARENT f9 1 0 -1")
+                parent.extend([b"PARENT start 1 -1 0", b"PARENT end 1 -1 0"])
             if mode != "direct":
                 (cwd / "ide.log").write_bytes(DEBUG if mode == "debug" else PLAIN)
             trace = [564001, int(console), 10000000, 55] + [0] * 29
             reader = [564002, 45, 2, 2, 1] + [0] * 14
             result = dict(status="ok", mode=mode, foreground=True, stage="trackpad",
                           cpu_seconds=0.1, seconds=10, logical_cpus=4)
-            child.stdout = [b"MEASURE", b"FINISHED",
+            child.stdout = parent + [b"MEASURE", b"FINISHED",
                             ("TRACE " + " ".join(map(str, trace))).encode(),
                             ("READER " + " ".join(map(str, reader))).encode(),
                             json.dumps(result).encode()]
             return proc
 
         summary = self.base / "summary.md"
-        with patch.dict(os.environ, {"IDLE_EXPERIMENT": "Lazarus-564G",
+        with patch.dict(os.environ, {"IDLE_EXPERIMENT": experiment,
                                      "GITHUB_STEP_SUMMARY": str(summary), "RUNNER_TEMP": str(self.base)}), \
                 patch.object(measure, "require_hosted"), patch.object(measure, "WINE", False), \
                 patch("sys.platform", "win32"), patch("sys.argv", ["builds.py"]), \
@@ -99,10 +136,8 @@ class LaunchTests(unittest.TestCase):
             child.returncode = 0
             mock.side_effect = simulate
             builds.main()
-        self.assertEqual(seen, [(False, "direct"), (False, "ide"), (False, "debug"),
-                                (True, "direct"), (True, "ide"),
-                                (False, "debug"), (False, "ide"), (False, "direct")])
         self.assertEqual(summary.read_text(encoding="utf-8").count("| trackpad |"), 8)
+        return seen
 
     def test_temporary_file_lock_does_not_change_next_run_path(self):
         (self.root / "current").mkdir()

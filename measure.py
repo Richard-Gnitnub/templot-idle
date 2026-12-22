@@ -113,6 +113,9 @@ def percentages(cpu, elapsed, cores, duration=SECONDS):
 
 def run_case(exe, mode, *, sample=None, duration=SECONDS, expected_sha=None, traces=None):
     label = sample or mode
+    device = ""
+    if mode in launch.INPUT_MODES:
+        mode, device = mode.split("-")
     comparison = mode in launch.MODES
     folder = exe.parent.parent / ("current" if comparison else label) / "TEMPLOT_DEV"
     for name in ("BOX-FILES", "SHAPE-FILES", "CUSTOM-3D-FILES", "STL-FILES-RAW",
@@ -132,6 +135,9 @@ def run_case(exe, mode, *, sample=None, duration=SECONDS, expected_sha=None, tra
         launch.configure(ide, folder, folder / "pcp", mode == "debug", label.startswith("console-"))
         if mode != "direct":
             cmd.append(str(ide / "lazarus.exe"))
+    parent_records = []
+    if device:
+        cmd.append(device)
     markers, points, result = [], [], None
     records, leaders = [], []
     reader_lines, workers = [], []
@@ -146,6 +152,9 @@ def run_case(exe, mode, *, sample=None, duration=SECONDS, expected_sha=None, tra
             for raw in child.stdout:
                 line = raw.strip()
                 # Forward only structured probe diagnostics to the public log.
+                if device and line.startswith((b"PARENT ", b"PROBE stage=console-hidden",
+                                               b"PROBE stage=input-")):
+                    parent_records.append(line)
                 if PROBE_LOG.fullmatch(line):
                     print(f"[{label}] {line[6:].decode('ascii')}", flush=True)
                     continue
@@ -198,6 +207,9 @@ def run_case(exe, mode, *, sample=None, duration=SECONDS, expected_sha=None, tra
         if traces is None:
             raise ValueError("Missing trace destination")
         data = idle_trace.decode(records, label, WINE)
+        if device:
+            data["parent"] = launch.check_parent(parent_records, mode, device)
+            print(f"PARENT {label} {json.dumps(data['parent'])}", flush=True)
         if WINE:
             leader, _ = linux_times(leaders, os.sysconf("SC_CLK_TCK"))
             if not 0 <= leader <= min(cpu, elapsed) + 0.1:
@@ -257,7 +269,7 @@ def report(cases, description, seconds, *, version="566d"):
             rows.append(f"| {label} | {stage} | {cpu:.3f} | {duration:.3f} | "
                         f"{count} | {core:.2f}% | {total:.2f}% |")
         print(rows[-1], flush=True)
-        if mode in launch.MODES:
+        if mode in launch.MODES + launch.INPUT_MODES:
             launch.retire_sample(exe.parent.parent, label)
     rows.extend(["", f"One {seconds}-second sample per case. A failed launch has no CPU reading.", ""])
     if traces:

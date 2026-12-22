@@ -36,7 +36,7 @@ static BOOL target_child(DWORD parent, const char *path, PROCESS_INFORMATION *p)
 }
 
 static BOOL launch_ide(const char *exe, const char *path, PROCESS_INFORMATION *ide,
-                       PROCESS_INFORMATION *p, const char **stage) {
+                       PROCESS_INFORMATION *p, const char **stage, STARTUPINFOA *si, HWND console) {
     char dir[MAX_PATH], cmd[2048];
     DWORD len = GetCurrentDirectoryA(sizeof dir, dir);
     *stage = "ide-launch";
@@ -44,9 +44,8 @@ static BOOL launch_ide(const char *exe, const char *path, PROCESS_INFORMATION *i
     int size = snprintf(cmd, sizeof cmd, "\"%s\" \"--pcp=%s\\pcp\" --skip-checks=All "
                         "--debug-close-log --no-splash-screen --force-new-instance --language=en "
                         "\"--debug-log=%s\\ide.log\" \"%s\\launch.lpi\"", exe, dir, dir, dir);
-    STARTUPINFOA si = {.cb = sizeof si};
     if (size < 0 || size >= (int)sizeof cmd ||
-        !CreateProcessA(exe, cmd, NULL, NULL, FALSE, 0, NULL, dir, &si, ide)) return FALSE;
+        !CreateProcessA(exe, cmd, NULL, NULL, console != NULL, 0, NULL, dir, si, ide)) return FALSE;
     CloseHandle(ide->hThread);
     IDE window = {.pid = ide->dwProcessId};
     *stage = "ide-window";
@@ -62,6 +61,7 @@ static BOOL launch_ide(const char *exe, const char *path, PROCESS_INFORMATION *i
         if (!window.bar) continue;
         Sleep(1500);
         if (!IsWindowEnabled(window.bar) || owner(window.bar) != window.pid) continue;
+        if (console && !console_snapshot(console, "f9", window.pid, 0)) return FALSE;
         SetForegroundWindow(window.bar);
         LPARAM key = 1 | (MapVirtualKeyA(VK_F9, MAPVK_VK_TO_VSC) << 16);
         if (!PostMessageA(window.bar, WM_KEYDOWN, VK_F9, key) ||

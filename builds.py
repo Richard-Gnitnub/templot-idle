@@ -127,13 +127,19 @@ def main():
     outline = experiment == "Outline-564G"
     reader = experiment == "Reader-564G"
     folder = Path(os.environ["RUNNER_TEMP"]) / "templot-564g" / "builds"
-    if experiment == "Lazarus-564G":
+    if experiment in ("Lazarus-564G", "Hidden-input-564G"):
         if sys.platform != "win32":
             raise SystemExit("This comparison needs the Windows runner.")
         if sys.argv[1:] == ["fetch"]:
             fetch_launch(folder)
             return
         verify_launch(folder)
+        if experiment == "Hidden-input-564G":
+            cases = launch.hidden_cases(folder, READER_GUI_SHA, READER_CONSOLE_SHA)
+            measure.report(cases, "Hidden launcher console. Pass CONIN$ or NUL to Lazarus F9 "
+                           "or directly to Templot. The reader reports the input it received.",
+                           10, version="564G")
+            return
         cases = launch.cases(folder, READER_GUI_SHA, READER_CONSOLE_SHA)
         measure.report(cases, "Direct launch, Lazarus 4.2 F9 without debugging (ide) "
                        "and F9 with FpDebug (debug).", 10, version="564G")

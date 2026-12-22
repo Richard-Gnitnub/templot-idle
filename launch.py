@@ -1,5 +1,6 @@
 """Compare a direct launch with Lazarus F9 using prebuilt Windows targets."""
 
+import re
 import time
 from xml.sax.saxutils import escape
 
@@ -47,6 +48,35 @@ FPC = "fpc/3.2.2"
 BIN = FPC + "/bin/x86_64-win64"
 RTL = FPC + "/units/x86_64-win64/rtl"
 MODES = ("direct", "ide", "debug")
+INPUT_MODES = ("ide-console", "ide-nul", "direct-console", "direct-nul")
+
+
+def hidden_cases(root, gui, console):
+    """Repeat F9 in reverse order. The direct controls bypass Lazarus."""
+    return [(f"{build}-{route}-parent-{device}-{trial}", root / (build + ".exe"),
+             console if build == "console" else gui, f"{route}-{device}")
+            for build, route, trial, devices in [
+                ("gui", "ide", 1, ("console", "nul")),
+                ("gui", "ide", 2, ("nul", "console")),
+                ("gui", "direct", 1, ("console", "nul")),
+                ("console", "direct", 1, ("nul", "console"))]
+            for device in devices]
+
+
+def check_parent(records, route, device):
+    """Only accept hidden launch and sampling evidence for the requested input."""
+    expected = [b"PROBE stage=console-hidden", b"PROBE stage=input-" + device.encode()]
+    edges = ["f9", "start", "end"] if route == "ide" else ["start", "end"]
+    if records[:2] != expected or len(records) != 2 + len(edges):
+        raise ValueError("Missing or mismatched parent console setup")
+    checks = {}
+    for edge, line in zip(edges, records[2:], strict=True):
+        match = re.fullmatch(rb"PARENT (f9|start|end) 1 (-1|0|1) (-1|0|1)", line)
+        if not match or match[1].decode() != edge:
+            raise ValueError("Missing or visible parent console")
+        # -1 means not applicable or the console process list was unavailable.
+        checks[edge] = {"ide": int(match[2]), "templot": int(match[3])}
+    return {"device": device, "hidden": True, "attached": checks}
 
 
 def cases(root, gui, console):

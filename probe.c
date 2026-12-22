@@ -271,12 +271,20 @@ static BOOL reader_delta(const ULONGLONG first[READER_USED], ULONGLONG last[READ
     return TRUE;
 }
 
+#include "console_input.h"
 #include "lazarus.h"
 
 int main(int argc, char **argv) {
-    if (argc != 4 && argc != 5) return 2;
+    if (argc < 4 || argc > 6) return 2;
     BOOL use_ide = !strcmp(argv[2], "ide") || !strcmp(argv[2], "debug");
-    if (use_ide != (argc == 5)) return 2;
+    int required = use_ide ? 5 : 4;
+    if (argc < required || argc > required + 1) return 2;
+    const char *device = argc > required ? argv[required] : NULL;
+    if (device && ((strcmp(argv[2], "ide") && strcmp(argv[2], "direct")) ||
+                   (strcmp(device, "console") && strcmp(device, "nul")))) return 2;
+    HWND console = NULL;
+    HANDLE report_out = GetStdHandle(STD_OUTPUT_HANDLE);
+    HANDLE report_err = GetStdHandle(STD_ERROR_HANDLE);
     PROCESS_INFORMATION ide = {0};
     char *end;
     long seconds = strtol(argv[3], &end, 10);
@@ -327,12 +335,23 @@ int main(int argc, char **argv) {
         si.dwFlags = STARTF_USESTDHANDLES;
         si.hStdInput = si.hStdOutput = si.hStdError = sink;
     }
+    if (device) {
+        stage = "parent-console";
+        if (!prepare_input(device, &si, &console, report_out, report_err)) {
+            error = GetLastError();
+            goto result;
+        }
+    }
     if (use_ide) {
-        if (!launch_ide(argv[4], argv[1], &ide, &p, &stage)) goto result;
-    } else if (!CreateProcessA(argv[1], NULL, NULL, NULL, flags == DETACHED_PROCESS,
+        if (!launch_ide(argv[4], argv[1], &ide, &p, &stage, &si, console)) goto result;
+    } else if (!CreateProcessA(argv[1], NULL, NULL, NULL, device || flags == DETACHED_PROCESS,
                                flags, NULL, NULL, &si, &p)) {
         error = GetLastError();
         goto result;
+    }
+    if (device) {
+        CloseHandle(si.hStdInput);
+        CloseHandle(si.hStdOutput);
     }
     if (!trace) CloseHandle(p.hThread);
     HWND pad = start_trackpad(&p, &stage);
@@ -374,6 +393,15 @@ int main(int argc, char **argv) {
             }
         }
     }
+    if (device) {
+        stage = "parent-start";
+        // The console build can minimise its console at GO. Hide it again for timing.
+        if (IsWindowVisible(console)) {
+            fputs("PROBE stage=hide-again\n", stderr);
+            if (!hide_parent(console)) goto cleanup;
+        }
+        if (!console_snapshot(console, "start", ide.dwProcessId, p.dwProcessId)) goto cleanup;
+    }
     stage = "clock";
     if (!cpu_ticks(p.hProcess, &first)) goto cleanup;
     if (trace) {
@@ -411,6 +439,10 @@ int main(int argc, char **argv) {
     stage = "clock";
     if (finish <= begin || !cpu_ticks(p.hProcess, &last) || last < first)
         goto cleanup;
+    if (device) {
+        stage = "parent-end";
+        if (!console_snapshot(console, "end", ide.dwProcessId, p.dwProcessId)) goto cleanup;
+    }
     elapsed = (finish - begin) / 1000.0;
     stage = "foreground";
     View v = {.pid = p.dwProcessId};
