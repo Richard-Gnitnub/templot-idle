@@ -31,7 +31,10 @@ class BuildTests(unittest.TestCase):
             stub.start()
             self.addCleanup(stub.stop)
 
-    def stage(self, *, corrupt=False, outline=False):
+    def stage(self, *, corrupt=False, outline=False, reader=False):
+        archive_key = "OUTLINE_ZIP_SHA" if outline else "ZIP_SHA"
+        if reader:
+            archive_key = "READER_ZIP_SHA"
         buf = io.BytesIO()
         with ZipFile(buf, "w") as archive:
             for name, data in self.pair.items():
@@ -39,12 +42,12 @@ class BuildTests(unittest.TestCase):
         body = buf.getvalue()
         with patch.dict(os.environ, {"PAIR_URL": self.secret}), \
                 patch("http.client.HTTPSConnection") as conn, \
-                patch.object(builds, "OUTLINE_ZIP_SHA" if outline else "ZIP_SHA", sha(body)), \
+                patch.object(builds, archive_key, sha(body)), \
                 patch("sys.stdout", new_callable=io.StringIO) as output:
             response = conn.return_value.getresponse.return_value
             response.status = 200
             response.read.return_value = body + b"changed" if corrupt else body
-            builds.fetch(self.root, outline=outline)
+            builds.fetch(self.root, outline=outline, reader=reader)
             self.assertNotIn("PAIR_URL", os.environ)
             self.assertNotIn("token", output.getvalue())
             conn.return_value.close.assert_called_once()
@@ -91,6 +94,22 @@ class BuildTests(unittest.TestCase):
         (self.root / "trimmed.exe").write_bytes(self.pair["gui.exe"])
         with self.assertRaises(ValueError):
             builds.prepare_pair(self.root, outline=True)
+
+    def test_reader_builds_keep_trimmed_control_out_of_reader_mode(self):
+        self.pair["trimmed.exe"] = image(2) + b"third"
+        with patch.object(builds, "READER_CONSOLE_SHA", sha(self.pair["console.exe"])), \
+                patch.object(builds, "READER_GUI_SHA", sha(self.pair["gui.exe"])), \
+                patch.object(builds, "TRIMMED_SHA", sha(self.pair["trimmed.exe"])):
+            self.stage(reader=True)
+            cases = builds.prepare_pair(self.root, reader=True)
+            self.assertEqual([(c[0], c[3]) for c in cases], [
+                ("console-1", "reader"), ("gui-1", "reader"), ("trimmed-1", "trace"),
+                ("trimmed-2", "trace"), ("gui-2", "reader"), ("console-2", "reader")])
+            with self.assertRaises(ValueError):
+                builds.prepare_pair(self.root, outline=True)
+            (self.root / "gui.exe").write_bytes(self.pair["trimmed.exe"])
+            with self.assertRaises(ValueError):
+                builds.prepare_pair(self.root, reader=True)
 
     def test_outline_missing_candidate(self):
         self.outline_fixture()

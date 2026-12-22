@@ -207,14 +207,18 @@ static BOOL cpu_ticks(HANDLE process, ULONGLONG *ticks) {
 // The instrumented Win64 build owns the mapping. Read aligned 64-bit totals
 // only at sample boundaries. The extra field is main-thread time in 100 ns.
 enum { TRACE_HEADER = 3, TRACE_FIELDS = 32, TRACE_VALUES = TRACE_FIELDS + 1 };
+// WinEvent mapping. Fields 14 and 15 are last errors, 18 and 19 reserved.
+enum { READER_HEADER = 5, READER_ERRORS = 14, READER_TIMINGS = 16,
+       READER_USED = 18, READER_FIELDS = 20 };
 
-static const volatile ULONGLONG *trace_open(DWORD pid) {
+static const volatile ULONGLONG *trace_open(DWORD pid, BOOL reader) {
     char name[64];
-    snprintf(name, sizeof name, "Local\\TemplotIdle564_%lu", (unsigned long)pid);
+    snprintf(name, sizeof name, "Local\\Templot%s564_%lu",
+             reader ? "WinEvent" : "Idle", (unsigned long)pid);
     HANDLE map = OpenFileMappingA(FILE_MAP_READ, FALSE, name);
     if (!map) return NULL;
     const ULONGLONG *view = MapViewOfFile(map, FILE_MAP_READ, 0, 0,
-                                          TRACE_FIELDS * sizeof(ULONGLONG));
+                    (reader ? READER_FIELDS : TRACE_FIELDS) * sizeof(ULONGLONG));
     CloseHandle(map);  // The view keeps the mapping alive.
     return view;
 }
@@ -245,13 +249,36 @@ static BOOL trace_delta(const ULONGLONG first[TRACE_VALUES], ULONGLONG last[TRAC
     return TRUE;
 }
 
+static LONGLONG reader_snapshot(const volatile ULONGLONG *view, HANDLE worker,
+                                ULONGLONG values[READER_USED]) {
+    for (int i = 0; i < READER_USED; ++i) values[i] = view[i];
+    FILETIME created, exited, kernel, user;
+    if (!worker || !GetThreadTimes(worker, &created, &exited, &kernel, &user)) return -1;
+    return (LONGLONG)(file_ticks(kernel) + file_ticks(user));
+}
+
+static BOOL reader_delta(const ULONGLONG first[READER_USED], ULONGLONG last[READER_USED]) {
+    for (int i = 0; i < READER_HEADER; ++i)
+        if (first[i] != last[i]) return FALSE;
+    for (int i = READER_HEADER; i < READER_USED; ++i) {
+        if (i >= READER_ERRORS && i < READER_TIMINGS) {
+            if (last[i] > MAXDWORD) return FALSE;
+            continue;
+        }
+        if (last[i] < first[i]) return FALSE;
+        last[i] -= first[i];
+    }
+    return TRUE;
+}
+
 int main(int argc, char **argv) {
     if (argc != 4) return 2;
     char *end;
     long seconds = strtol(argv[3], &end, 10);
     if (*end || seconds < 1 || seconds > 30) return 2;
     DWORD flags;
-    BOOL trace = !strcmp(argv[2], "trace");
+    BOOL reader = !strcmp(argv[2], "reader");
+    BOOL trace = reader || !strcmp(argv[2], "trace");
     if (!strcmp(argv[2], "console")) flags = CREATE_NEW_CONSOLE;
     else if (!strcmp(argv[2], "hidden")) flags = CREATE_NO_WINDOW;
     else if (!strcmp(argv[2], "detached")) flags = DETACHED_PROCESS;
@@ -278,6 +305,11 @@ int main(int argc, char **argv) {
     ULONGLONG first, last, begin, finish;
     const volatile ULONGLONG *mapping = NULL;
     ULONGLONG before[TRACE_VALUES], after[TRACE_VALUES];
+    const volatile ULONGLONG *reader_map = NULL;
+    ULONGLONG reader_before[READER_USED], reader_after[READER_USED];
+    HANDLE worker = NULL;
+    DWORD tid = 0;
+    LONGLONG worker_first = -1, worker_last = -1;
     double elapsed = 0;
     char cpu[48] = "null";
     if (flags == DETACHED_PROCESS) {
@@ -299,14 +331,38 @@ int main(int argc, char **argv) {
     if (!pad) goto cleanup;
     if (trace) {
         stage = "trace-map";
-        mapping = trace_open(p.dwProcessId);
+        mapping = trace_open(p.dwProcessId, FALSE);
         if (!mapping) goto cleanup;
+    }
+    if (reader) {
+        stage = "reader-map";
+        reader_map = trace_open(p.dwProcessId, TRUE);
+        if (!reader_map || reader_map[0] != 564002) goto cleanup;
+        ULONGLONG id = reader_map[1];
+        if (!id || id > MAXDWORD || id == p.dwThreadId) goto cleanup;
+        tid = (DWORD)id;
+        worker = OpenThread(THREAD_QUERY_INFORMATION, FALSE, tid);
+        if (worker) {
+            DWORD pid = GetProcessIdOfThread(worker);
+            if (pid && pid != p.dwProcessId) goto cleanup;
+            if (!pid) {
+                CloseHandle(worker);
+                worker = NULL;
+            }
+        }
     }
     stage = "clock";
     if (!cpu_ticks(p.hProcess, &first)) goto cleanup;
     if (trace) {
         stage = "trace-start";
         if (!trace_snapshot(mapping, p.hThread, before)) goto cleanup;
+    }
+    if (reader) {
+        stage = "reader-start";
+        worker_first = reader_snapshot(reader_map, worker, reader_before);
+        if (reader_before[0] != 564002 || reader_before[1] != tid
+            || reader_before[2] > 2 || reader_before[3] > MAXDWORD
+            || reader_before[4] > 1) goto cleanup;
     }
     // The host measures Linux process ticks on Wine. GetProcessTimes can
     // report the caller's usage for another process on older Wine versions.
@@ -317,12 +373,17 @@ int main(int argc, char **argv) {
     DWORD wait = WaitForSingleObject(p.hProcess, (DWORD)seconds * 1000);
     finish = GetTickCount64();
     BOOL snapshot_ok = !trace || trace_snapshot(mapping, p.hThread, after);
+    if (reader) worker_last = reader_snapshot(reader_map, worker, reader_after);
     fputs("FINISHED\n", stderr);
     fflush(stderr);
     if (wait != WAIT_TIMEOUT) goto cleanup;
     if (trace) {
         stage = "trace-end";
         if (!snapshot_ok || !trace_delta(before, after)) goto cleanup;
+    }
+    if (reader) {
+        stage = "reader-end";
+        if (!reader_delta(reader_before, reader_after)) goto cleanup;
     }
     stage = "clock";
     if (finish <= begin || !cpu_ticks(p.hProcess, &last) || last < first)
@@ -336,6 +397,8 @@ int main(int argc, char **argv) {
     stage = "trackpad";
     ok = TRUE;
 cleanup:
+    if (worker) CloseHandle(worker);
+    if (reader_map) UnmapViewOfFile((const void *)reader_map);
     if (mapping) UnmapViewOfFile((const void *)mapping);
     if (trace) CloseHandle(p.hThread);
     if (elapsed > 0) Sleep(250); // Keep /proc available for the final tick count.
@@ -352,6 +415,18 @@ result:
         for (int i = 0; i < TRACE_VALUES; ++i)
             fprintf(stderr, " %llu", (unsigned long long)after[i]);
         fputc('\n', stderr);
+        fflush(stderr);
+    }
+    if (ok && reader) {
+        LONGLONG ticks = -1;
+        if (worker_first >= 0 && worker_last >= worker_first)
+            ticks = worker_last - worker_first;
+        else
+            fputs("PROBE worker_cpu=unavailable\n", stderr);
+        fputs("READER", stderr);
+        for (int i = 0; i < READER_USED; ++i)
+            fprintf(stderr, " %llu", (unsigned long long)reader_after[i]);
+        fprintf(stderr, " %lld\n", (long long)ticks);
         fflush(stderr);
     }
     printf("{\"status\":\"%s\",\"mode\":\"%s\",\"pid\":%lu,\"seconds\":%.3f,"

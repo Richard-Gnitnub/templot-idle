@@ -14,6 +14,7 @@ import time
 from zipfile import ZipFile
 
 import idle_trace
+import reader
 
 INSTALLER = "https://c7514493.myzen.co.uk/downloads/templot_566d_setup.exe"
 INSTALLER_SHA = "f8d0a42eafc8270fb6bd2dcac393b9f3f43847a04aa542c5d8b37d0ff713ba9e"
@@ -125,6 +126,8 @@ def run_case(exe, mode, *, sample=None, duration=SECONDS, expected_sha=None, tra
         str(Path("probe.exe").resolve()), target, mode, str(duration)]
     markers, points, result = [], [], None
     records, leaders = [], []
+    reader_lines, workers = [], []
+    trace = mode in ("trace", "reader")
     # Stop a stalled probe. The workflow also caps the entire job.
     with subprocess.Popen(cmd, cwd=folder, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
@@ -137,14 +140,21 @@ def run_case(exe, mode, *, sample=None, duration=SECONDS, expected_sha=None, tra
                 if PROBE_LOG.fullmatch(line):
                     print(f"[{label}] {line[6:].decode('ascii')}", flush=True)
                     continue
-                if mode == "trace" and line.startswith(b"TRACE "):
+                if trace and line.startswith(b"TRACE "):
                     records.append(line)
+                if mode == "reader" and line.startswith(b"READER "):
+                    reader_lines.append(line)
                 if line in (b"MEASURE", b"FINISHED"):
                     markers.append(line)
                     if WINE:
                         points.append(sample_linux())
-                        if mode == "trace":
+                        if trace:
                             leaders.append(leader_sample(points[-1]))
+                        if mode == "reader":
+                            try:
+                                workers.append(reader.sample_linux(points[-1]))
+                            except ValueError:
+                                workers.append(None)
                 if line.startswith(b'{"status":'):
                     result = json.loads(line)
             child.wait()
@@ -164,7 +174,7 @@ def run_case(exe, mode, *, sample=None, duration=SECONDS, expected_sha=None, tra
         cpu, elapsed = result["cpu_seconds"], result["seconds"]
     cores = os.cpu_count() if WINE else result["logical_cpus"]
     core, machine = percentages(cpu, elapsed, cores, duration)
-    if mode == "trace":
+    if trace:
         if traces is None:
             raise ValueError("Missing trace destination")
         data = idle_trace.decode(records, label, WINE)
@@ -173,6 +183,21 @@ def run_case(exe, mode, *, sample=None, duration=SECONDS, expected_sha=None, tra
             if not 0 <= leader <= min(cpu, elapsed) + 0.1:
                 raise ValueError("Invalid Linux leader CPU time")
             data["leader_seconds"] = leader
+        if mode == "reader":
+            counters = reader.decode(reader_lines)
+            print(f"READER {label} {json.dumps(counters)}", flush=True)
+            print(f"PROCESS {label} {cpu} {elapsed} {cores}", flush=True)
+            if WINE:
+                if not all(workers):
+                    raise ValueError("Missing or ambiguous T5WinEvent task")
+                worker, seconds = linux_times(workers, os.sysconf("SC_CLK_TCK"))
+                if abs(seconds - elapsed) > 0.1:
+                    raise ValueError("Reader and process timing differ")
+            else:
+                worker = counters["worker_100ns"] / 1e7
+            if not 0 <= worker <= min(cpu, elapsed) + 0.1:
+                raise ValueError("Missing or invalid reader CPU time")
+            data["reader"] = dict(counters, cpu_seconds=worker)
         traces[label] = data
         print(f"IDLE {label} {json.dumps(traces[label])}", flush=True)
     return "trackpad", (cpu, elapsed, cores, core, machine)
@@ -215,6 +240,7 @@ def report(cases, description, seconds, *, version="566d"):
     rows.extend(["", f"One {seconds}-second sample per case. A failed launch has no CPU reading.", ""])
     if traces:
         rows.extend(idle_trace.table(traces))
+        rows.extend(reader.table(traces))
     rows.extend(f"- {label} SHA-256 `{digest}`" for label, _, digest, _ in cases)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
         summary.write("\n".join(rows) + "\n")
