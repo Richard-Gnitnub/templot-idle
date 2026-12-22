@@ -6,6 +6,10 @@ Does Templot use more CPU at idle without a console? The 564G tests compare prog
 
 ## Reports
 
+The WinEvent terminal reader accounted for almost all of Templot’s idle CPU time in the 564G GUI tests on Wine 9.0 and the local Bottles runner.
+
+* [564G terminal reader results](reports/564g-reader.md) · [Individual wait and read outcomes](reports/564g-reader.csv)
+
 **The two unused `Outline` imports made a measurable difference in 564G.** Removing them from the graphical build cut idle use from one full logical CPU to 0.00% measured on Windows, and from about 46% to 0.3–0.4% on Wine. Both builds had trouble copying a backup in a folder with an accented name.
 
 * [564G results and behaviour checks](reports/564g-outline.md) · [All 12 measurements](reports/564g-outline.csv)
@@ -15,7 +19,7 @@ Does Templot use more CPU at idle without a console? The 564G tests compare prog
 ## Run a comparison
 
 1. Open [Actions → Templot idle CPU](https://github.com/Richard-Gnitnub/templot-idle/actions/workflows/idle.yml).
-2. Select **Run workflow**. Choose the branch containing the experiment. For 566d, choose **Launch-options** or **Subsystem**. For staged 564G builds, choose **Source-564G**, **Trace-564G** or **Outline-564G**. Choose **Windows**, **Linux-Wine** or **Both**.
+2. Select **Run workflow**. Choose the branch containing the experiment. For 566d, choose **Launch-options** or **Subsystem**. For staged 564G builds, choose **Source-564G**, **Trace-564G**, **Outline-564G** or **Reader-564G**. Choose **Windows**, **Linux-Wine** or **Both**.
 3. Open the run and read each job's table on the **Summary** page. The measurements also appear in the job log.
 
 Only people with write access can start the workflow here. Windows is the default. Each selected system gets one job with a **five-minute limit**. Both together can use up to ten runner minutes. There are no scheduled, push or pull request runs. One comparison runs at a time. No automatic job retries. The jobs upload no artifacts.
@@ -50,6 +54,10 @@ The probe reads the counters at the start and end of each sample. The idle handl
 Does loading the Free Vision text interface account for the extra CPU use? This test reuses the two instrumented builds from **Trace-564G** and adds a third. The third build, labelled **trimmed**, leaves out the unused `Outline` imports from Quick Set and the BOX file viewer. It uses the same graphical build settings and counters as **GUI**.
 
 Each job verifies all three executables. It measures console, GUI and trimmed, then repeats in reverse order. Each sample lasts 10 seconds to fit six launches inside the five-minute limit.
+
+### Reader-564G
+
+Which calls return, and which thread spends the CPU time? The two builds with `Outline` use a [private observer](observe_winevent.py) in Free Pascal’s terminal reader. The third build is the same trimmed control as above. Each job takes two ten-second samples of each build. [The reader report](reports/564g-reader.md) explains the counters and their limits.
 
 ### Subsystem
 
