@@ -1,4 +1,5 @@
 # Run only with synthetic test programs on a fresh Windows runner.
+param([switch]$ForumLine)
 $ErrorActionPreference = 'Stop'
 $check = Join-Path $PSScriptRoot 'Check-Templot.ps1'
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
@@ -7,7 +8,29 @@ if ($env:RUNNER_OS -ne 'Windows' -or (Get-Process -Name templot_5 -ErrorAction S
 }
 Write-Host "PowerShell $($PSVersionTable.PSVersion), $env:PROCESSOR_ARCHITECTURE"
 $single = 'Please run one copy of templot_5.exe.'
-if ((& $check) -ne $single) { throw 'Did not stop with zero copies.' }
+if ($ForumLine) {
+  if ($PSVersionTable.PSEdition -ne 'Desktop' -or $PSVersionTable.PSVersion.Major -ne 5 -or
+      $PSVersionTable.PSVersion.Minor -ne 1 -or [IntPtr]::Size -ne 8 -or
+      $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw 'Expected Windows PowerShell 5.1 x64.' }
+  $command = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Check-Templot-OneLine.ps1'))
+  if ($command.Count -ne 1) { throw 'Expected one line to paste.' }
+  Write-Host $command[0]
+  $check = [scriptblock]::Create($command[0])
+
+  # A wrong fingerprint must trigger the launcher's own guard, not a download error.
+  $wrong = $command[0] -creplace '[0-9a-f]{64}', ('0' * 64)
+  if ($wrong -eq $command[0]) { throw 'Could not substitute the test fingerprint.' }
+  try {
+    & ([scriptblock]::Create($wrong))
+    throw 'The command accepted the wrong fingerprint.'
+  } catch {
+    if ($_.Exception.Message -ne 'Script check failed') { throw }
+    Write-Host 'PASS rejected wrong download fingerprint'
+  }
+}
+$emptyRun = @(& $check)
+if ($emptyRun.Count -ne 1 -or $emptyRun[0] -ne $single) { throw 'Did not stop with zero copies.' }
+Write-Host 'PASS no running copy'
 $expected = [ordered]@{
   absent  = 'NULL (no input handle)'
   nul     = 'NUL device'
@@ -38,9 +61,13 @@ foreach ($arch in 'x64', 'x86') {
       }
       # Exercise the whole block twice in the same shell, including the timed sample.
       if ($kind -eq 'absent' -or $kind -eq 'nul') {
+        $sample = [Diagnostics.Stopwatch]::StartNew()
         $lines = @(& $check)
+        $sample.Stop()
         $lines | ForEach-Object { Write-Host $_ }
-        if ($lines.Count -ne 6 -or $lines[2] -ne "EXE SHA256  $hash" -or
+        if ($sample.Elapsed.TotalSeconds -lt 15) { throw 'Incomplete timed measurement.' }
+        if ($lines.Count -ne 6 -or $lines[0] -notlike '*Windows* build *' -or
+            $lines[1] -notlike '* logical processors)' -or $lines[2] -ne "EXE SHA256  $hash" -or
             $lines[3] -notlike 'Parent program  *' -or $lines[4] -notlike 'Standard input  *' -or
             $lines[5] -notmatch '^Templot idle CPU  [0-9]+([.,][0-9]+)?%$') {
           throw 'Missing or invalid summary.'

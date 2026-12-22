@@ -7,7 +7,7 @@ on:
       experiment:
         description: Choose an idle test or the Windows input check
         type: choice
-        options: [Launch-options, Subsystem, Source-564G, Trace-564G, Outline-564G, Reader-564G, Lazarus-564G, Hidden-input-564G, Input-check]
+        options: [Launch-options, Subsystem, Source-564G, Trace-564G, Outline-564G, Reader-564G, Lazarus-564G, Hidden-input-564G, Input-check, Forum-line]
         default: Launch-options
         required: true
       platform:
@@ -29,7 +29,7 @@ env:
 
 jobs:
   input-check:
-    if: inputs.experiment == 'Input-check' && inputs.platform == 'Windows'
+    if: (inputs.experiment == 'Input-check' || inputs.experiment == 'Forum-line') && inputs.platform == 'Windows'
     runs-on: windows-2022
     timeout-minutes: 5
     steps:
@@ -37,11 +37,16 @@ jobs:
         with:
           persist-credentials: false
       - name: Check known standard inputs without Templot
+        if: inputs.experiment == 'Input-check'
         shell: powershell
         run: .\test_input.ps1
+      - name: Run the forum command in 64-bit Windows PowerShell 5.1
+        if: inputs.experiment == 'Forum-line'
+        shell: powershell
+        run: .\test_input.ps1 -ForumLine
 
   windows:
-    if: inputs.experiment != 'Input-check' && (inputs.platform == 'Windows' || inputs.platform == 'Both')
+    if: inputs.experiment != 'Input-check' && inputs.experiment != 'Forum-line' && (inputs.platform == 'Windows' || inputs.platform == 'Both')
     runs-on: windows-2022
     timeout-minutes: 5
     steps:
@@ -66,7 +71,7 @@ jobs:
           IDLE_RUNNER: ${{ runner.environment }}
 
   wine:
-    if: inputs.experiment != 'Input-check' && inputs.experiment != 'Lazarus-564G' && inputs.experiment != 'Hidden-input-564G' && (inputs.platform == 'Linux-Wine' || inputs.platform == 'Both')
+    if: inputs.experiment != 'Input-check' && inputs.experiment != 'Forum-line' && inputs.experiment != 'Lazarus-564G' && inputs.experiment != 'Hidden-input-564G' && (inputs.platform == 'Linux-Wine' || inputs.platform == 'Both')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
