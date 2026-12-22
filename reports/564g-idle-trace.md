@@ -6,6 +6,8 @@ In both GUI-only trials, Templot asked Lazarus to wait every time. The main thre
 
 [All counters as CSV](564g-idle-trace.csv) · [GitHub Actions run](https://github.com/Richard-Gnitnub/templot-idle/actions/runs/50930503721) · [Original comparison](564g-baseline.md)
 
+[Follow-up experiment with both unused imports removed](564g-outline.md)
+
 ## A lead in the Pascal libraries
 
 The Free Pascal 3.2.2 compiler marked `Outline` as unused at `mint_unit.pas` line 45 and `file_viewer.pas` line 40. The compiler dependency listing and linked program show why those imports are worth testing.
