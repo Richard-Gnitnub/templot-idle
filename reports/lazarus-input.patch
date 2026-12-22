@@ -1,0 +1,68 @@
+diff --git a/lazarus.h b/lazarus.h
+index b549413..aff880d 100644
+--- a/lazarus.h
++++ b/lazarus.h
+@@ -46,6 +46,36 @@ static BOOL launch_ide(const char *exe, const char *path, PROCESS_INFORMATION *i
+                         "\"--debug-log=%s\\ide.log\" \"%s\\launch.lpi\"", exe, dir, dir, dir);
+     STARTUPINFOA si = {.cb = sizeof si};
++    *stage = "parent-console";
++    if (!AllocConsole()) return FALSE;
++    HWND console = GetConsoleWindow();
++    if (console) ShowWindow(console, SW_HIDE);
++    fprintf(stderr, "PROBE stage=%s\n", !console ? "no-console-window" :
++            IsWindowVisible(console) ? "console-visible" : "console-hidden");
++    SECURITY_ATTRIBUTES attrs = {sizeof attrs, NULL, TRUE};
++    HANDLE input = CreateFileA("CONIN$", GENERIC_READ | GENERIC_WRITE,
++                               FILE_SHARE_READ | FILE_SHARE_WRITE, &attrs, OPEN_EXISTING, 0, NULL);
++    HANDLE output = CreateFileA("CONOUT$", GENERIC_READ | GENERIC_WRITE,
++                                FILE_SHARE_READ | FILE_SHARE_WRITE, &attrs, OPEN_EXISTING, 0, NULL);
++    DWORD mode, handleFlags;
++    if (output == INVALID_HANDLE_VALUE || !GetConsoleMode(input, &mode) ||
++        !GetHandleInformation(input, &handleFlags) || !(handleFlags & HANDLE_FLAG_INHERIT))
++        return FALSE;
++    fprintf(stderr, "PROBE stage=parent-console-ready\n");
++    si.dwFlags = STARTF_USESTDHANDLES;
++    si.hStdInput = input;
++    if (GetEnvironmentVariableA("USE_NUL_INPUT", NULL, 0)) {
++        si.hStdInput = CreateFileA("NUL", GENERIC_READ | GENERIC_WRITE,
++                                   FILE_SHARE_READ | FILE_SHARE_WRITE, &attrs,
++                                   OPEN_EXISTING, 0, NULL);
++        if (si.hStdInput == INVALID_HANDLE_VALUE || GetConsoleMode(si.hStdInput, &mode))
++            return FALSE;
++        fputs("PROBE stage=input-nul\n", stderr);
++    } else {
++        fputs("PROBE stage=input-console\n", stderr);
++    }
++    si.hStdError = si.hStdOutput = output;
++    *stage = "ide-launch";
+     if (size < 0 || size >= (int)sizeof cmd ||
+-        !CreateProcessA(exe, cmd, NULL, NULL, FALSE, 0, NULL, dir, &si, ide)) return FALSE;
++        !CreateProcessA(exe, cmd, NULL, NULL, TRUE, 0, NULL, dir, &si, ide)) return FALSE;
+     CloseHandle(ide->hThread);
+     IDE window = {.pid = ide->dwProcessId};
+@@ -55,5 +85,10 @@ static BOOL launch_ide(const char *exe, const char *path, PROCESS_INFORMATION *i
+     while (WaitForSingleObject(ide->hProcess, 300) == WAIT_TIMEOUT && GetTickCount64() < deadline) {
+         if (sent) {
+-            if (target_child(ide->dwProcessId, path, p)) return TRUE;
++            if (target_child(ide->dwProcessId, path, p)) {
++                if (console)
++                    fprintf(stderr, "PROBE stage=%s\n", IsWindowVisible(console) ?
++                            "child-console-visible" : "child-console-hidden");
++                return TRUE;
++            }
+             continue;
+         }
+@@ -63,4 +98,13 @@ static BOOL launch_ide(const char *exe, const char *path, PROCESS_INFORMATION *i
+         Sleep(1500);
+         if (!IsWindowEnabled(window.bar) || owner(window.bar) != window.pid) continue;
++        DWORD attached[32] = {0};
++        DWORD n = GetConsoleProcessList(attached, 32);
++        BOOL connected = FALSE;
++        for (DWORD i = 0; i < n && i < 32; ++i)
++            if (attached[i] == ide->dwProcessId) connected = TRUE;
++        fprintf(stderr, "PROBE stage=%s\n", connected ? "ide-attached" : "ide-not-listed");
++        if (console)
++            fprintf(stderr, "PROBE stage=%s\n", IsWindowVisible(console) ?
++                    "f9-console-visible" : "f9-console-hidden");
+         SetForegroundWindow(window.bar);
+         LPARAM key = 1 | (MapVirtualKeyA(VK_F9, MAPVK_VK_TO_VSC) << 16);
