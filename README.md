@@ -6,7 +6,7 @@ Does Templot use more CPU at idle without a console? The 564G tests compare prog
 
 ## Reports
 
-The WinEvent terminal reader accounted for almost all of Templot’s idle CPU time in the 564G GUI tests on Wine 9.0 and the local Bottles runner.
+The WinEvent terminal reader accounted for almost all of Templot’s idle CPU time in the 564G GUI tests on Windows Server 2022, Wine 9.0 and the local Bottles runner.
 
 * [564G terminal reader results](reports/564g-reader.md) · [Individual wait and read outcomes](reports/564g-reader.csv)
 

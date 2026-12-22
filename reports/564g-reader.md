@@ -1,23 +1,37 @@
 # Which part of Templot 564G used the CPU while idle?
 
-**The WinEvent terminal reader accounted for almost all of Templot’s idle CPU time in the 564G GUI tests on Wine 9.0 and the local Bottles runner.** With a terminal the reader made no new reads and used no measurable processor time. Removing the two unused `Outline` references left the reader out of the executable.
+**The WinEvent terminal reader accounted for almost all of Templot’s idle CPU time in the 564G GUI tests on Windows Server 2022, Wine 9.0 and the local Bottles runner.** With a terminal the reader made no new reads and used no measurable processor time. Removing the two unused `Outline` references left the reader out of the executable.
 
-In the second hosted Wine sample, the reader used **4.67 of 4.71 process CPU seconds**. All 295,097 completed calls to `ReadConsoleInput` failed with Windows error 6. The main thread spent 9.97 seconds waiting for messages.
+On Windows Server 2022, **41,114,070 console reads failed in 10.015 seconds**, about 4.1 million failures per second in the second GUI sample. The reader used 10.016 CPU seconds, accounting for the entire measured process total to three decimal places. That was the equivalent of keeping one of four logical processors busy, or 25% of the machine. The main thread spent 9.94 seconds waiting for messages.
 
-[All 12 samples and call counters](564g-reader.csv) · [Previous comparison without reader counters](564g-outline.md) · [Martin’s follow-up on Templot Club](https://85a.uk/templot/club/index.php?threads/templot5-more-progress-discussions.1193/post-25834)
+[All 18 samples and call counters](564g-reader.csv) · [Previous comparison without reader counters](564g-outline.md) · [Martin’s follow-up on Templot Club](https://85a.uk/templot/club/index.php?threads/templot5-more-progress-discussions.1193/post-25834)
 
 ## What happened in the loop?
 
 The [Free Pascal reader](https://gitlab.com/freepascal.org/fpc/source/-/blob/release_3_2_2/packages/rtl-console/src/win/winevent.pp#L115-175) waits on standard input. It continues to the console read without testing the wait result. When the read fails, the loop can return to the wait immediately. [Windows error 6](https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--0-499-) means the handle is invalid for that operation.
 
+* **Windows Server 2022.** The reader received a null input handle. All 41,114,070 waits and all 41,114,070 reads in the second GUI sample failed with error 6. Each returned in less than one millisecond. The main thread made 51 idle calls totalling 1.43 milliseconds. With the reader removed, the timer count stayed at 51 while CPU use fell from 25% to below the counter’s resolution.
 * **Hosted Wine 9.0.** Standard input was null. Both calls failed with error 6. In the second sample all 295,097 waits and all 295,097 reads completed in under one millisecond.
-* **Local Bottles.** Standard input was a character device. Every wait succeeded. All but 13 in the first sample and 36 in the second took less than one millisecond. The console read still failed with error 6 every time. A failed wait is therefore unnecessary for this behaviour.
+* **Local Bottles.** Standard input was a character device. Every wait succeeded. All but 13 in the first sample and 36 in the second took less than one millisecond. The console read still failed with error 6 every time. A successful wait alone did not prevent the rapid retries.
 
 In both Wine environments the main thread processed 50 timer messages in every sample. No idle callback requested an immediate repeat. The high CPU readings came from repeated failed console reads on another thread. We did not measure any timer internal to the terminal.
 
 **Why might Lazarus differ?** [Windows allows a program to inherit standard input](https://learn.microsoft.com/en-us/windows/console/getstdhandle). To test the IDE observation, compare the same executable on the same machine inside and outside Lazarus. Record the input type, wait outcomes and reader CPU time. The current runs used a standalone launcher.
 
 ## Ten-second samples
+
+### Windows Server 2022
+
+[Job 157536842059](https://github.com/Richard-Gnitnub/templot-idle/actions/runs/51025757569/job/157536842059) passed in 1 min 47 s on [`fed2f52`](https://github.com/Richard-Gnitnub/templot-idle/tree/fed2f52bfae3ae9eefe8d1d4c3c6ccbffc9e3685).
+
+| Case | Process CPU s | Reader CPU s | Wait OK | Wait error 6 | Read OK | Read error 6 | Timer messages |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| console-1 | 0.000 | 0.000 | 0 | 0 | 0 | 0 | 51 |
+| gui-1 | 10.016 | 10.016 | 0 | 41,925,968 | 0 | 41,925,969 | 51 |
+| trimmed-1 | 0.000 | — | — | — | — | — | 50 |
+| trimmed-2 | 0.000 | — | — | — | — | — | 51 |
+| gui-2 | 10.016 | 10.016 | 0 | 41,114,070 | 0 | 41,114,070 | 51 |
+| console-2 | 0.016 | 0.000 | 0 | 0 | 0 | 0 | 49 |
 
 ### Ubuntu 24.04 with Wine 9.0
 
@@ -47,9 +61,9 @@ Separate local cross-check. Each launch used a fresh, offline Wine prefix and vi
 
 ## Run history
 
-The [first Windows job](https://github.com/Richard-Gnitnub/templot-idle/actions/runs/51023591769/job/157529501824) stopped before launching Templot. The synthetic test still called the old mapping helper with one argument. The [test correction](https://github.com/Richard-Gnitnub/templot-idle/commit/426f82e97df1e63703a84d39aea8f0d1adc390e2) updated both calls and added four checks for reader snapshots. It changed no measurement code or binaries. **Native Windows reader measurements are pending.** The Windows results in the earlier report measured total and main thread CPU only.
+The [first Windows job](https://github.com/Richard-Gnitnub/templot-idle/actions/runs/51023591769/job/157529501824) stopped before launching Templot. The synthetic test still called the old mapping helper with one argument. The [test correction](https://github.com/Richard-Gnitnub/templot-idle/commit/426f82e97df1e63703a84d39aea8f0d1adc390e2) updated both calls and added four checks for reader snapshots. The measurement code and binaries were unchanged. The replacement Windows job passed. Only the completed samples are in the table.
 
-The hosted jobs had a five-minute timeout each. Temporary staging was removed after download. No Templot files are stored here.
+The two completed jobs used the same three executable fingerprints and identical measurement code. The hosted jobs had a five-minute timeout each. Temporary staging was removed after download. No Templot files are stored here.
 
 ## How we measured it
 
@@ -64,7 +78,7 @@ We kept the trackpad active, waited two seconds, then compared two sets of count
 
 ## Reading the data
 
-`process_cpu_s` includes the main and reader threads. Do not add those columns to it. Times are sampled independently and rounded, so the components may differ from the total by a few clock ticks. `machine_pct` is Templot’s share of all logical processors. `main_wait_s` and `callback_ms` are elapsed time spent in completed calls. The [idle trace](564g-idle-trace.md#reading-the-csv) explains the original counters.
+`process_cpu_s` includes the main and reader threads. Do not add those columns to it. Windows measures elapsed and CPU time with separate clocks. The 10.015 elapsed seconds and 10.016 CPU seconds in the second GUI run agree to within a clock tick. The independently sampled components can differ slightly from the total. `machine_pct` is Templot’s share of all logical processors. `main_wait_s` and `callback_ms` are elapsed time spent in completed calls. The [idle trace](564g-idle-trace.md#reading-the-csv) explains the original counters.
 
 `handle_class` is the value category of Free Pascal’s standard input at reader startup. 0 means null, 1 means the invalid-handle sentinel, 2 means any other value. `file_type` is the [Windows file type](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfiletype). `console_mode_ok` says whether [GetConsoleMode](https://learn.microsoft.com/en-us/windows/console/getconsolemode) succeeded.
 
