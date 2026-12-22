@@ -5,9 +5,9 @@ on:
   workflow_dispatch:
     inputs:
       experiment:
-        description: Choose the installer, source build or instrumented idle test
+        description: Choose an idle test or the Windows input check
         type: choice
-        options: [Launch-options, Subsystem, Source-564G, Trace-564G, Outline-564G, Reader-564G, Lazarus-564G, Hidden-input-564G]
+        options: [Launch-options, Subsystem, Source-564G, Trace-564G, Outline-564G, Reader-564G, Lazarus-564G, Hidden-input-564G, Input-check]
         default: Launch-options
         required: true
       platform:
@@ -28,8 +28,20 @@ env:
   IDLE_EXPERIMENT: ${{ inputs.experiment }}
 
 jobs:
+  input-check:
+    if: inputs.experiment == 'Input-check' && inputs.platform == 'Windows'
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check known standard inputs without Templot
+        shell: powershell
+        run: .\test_input.ps1
+
   windows:
-    if: inputs.platform == 'Windows' || inputs.platform == 'Both'
+    if: inputs.experiment != 'Input-check' && (inputs.platform == 'Windows' || inputs.platform == 'Both')
     runs-on: windows-2022
     timeout-minutes: 5
     steps:
@@ -54,7 +66,7 @@ jobs:
           IDLE_RUNNER: ${{ runner.environment }}
 
   wine:
-    if: inputs.experiment != 'Lazarus-564G' && inputs.experiment != 'Hidden-input-564G' && (inputs.platform == 'Linux-Wine' || inputs.platform == 'Both')
+    if: inputs.experiment != 'Input-check' && inputs.experiment != 'Lazarus-564G' && inputs.experiment != 'Hidden-input-564G' && (inputs.platform == 'Linux-Wine' || inputs.platform == 'Both')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
