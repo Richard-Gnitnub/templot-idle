@@ -6,6 +6,31 @@ We can now reproduce both behaviours on Windows without changing Templot. We sti
 
 [All 28 measurements](564g-lazarus.csv) · [Hidden-console job](https://github.com/Richard-Gnitnub/templot-idle/actions/runs/51062384665/job/157661764171) · [Windows console attachments](564g-hidden-input.csv) · [Earlier comparison removing Outline](564g-outline.md)
 
+## Checking a running copy of Templot
+
+[Run this PowerShell check twice](../README.md#check-your-own-windows-copy), once after F9 and once after double-clicking the same EXE. The earlier command reports the EXE fingerprint and idle CPU use. This one adds the immediate parent program, if known, and Templot's current standard input. A debugger or helper can be the immediate parent.
+
+The [script](../Check-Templot.ps1) samples input before the five-second settling period and after the ten-second CPU measurement. The percentage covers the whole Templot process as a share of the machine. It cannot identify the busy thread. If matching builds show different input and CPU use, that gives us a specific difference to reproduce.
+
+**What the check can miss.** Windows lets programs [replace standard handles and keep earlier copies](https://learn.microsoft.com/en-us/windows/console/getstdhandle#remarks). The two observations cannot establish exactly what Lazarus passed at startup or which handle the reader kept. Windows can also [restrict access to console handles across processes](https://learn.microsoft.com/en-us/windows/win32/api/handleapi/nf-handleapi-duplicatehandle#remarks). A console device name alone does not establish that the reader can use it. Treat unknown results as inconclusive.
+
+The check uses the [internal layout of Windows process parameters](https://ntdoc.m417z.com/rtl_user_process_parameters), which [Microsoft says can change](https://learn.microsoft.com/en-us/windows/win32/api/winternl/ns-winternl-rtl_user_process_parameters). It checks the device name before reporting NUL because [several devices have the same file type](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfiletype).
+
+### Windows verification
+
+[One Windows job](https://github.com/Richard-Gnitnub/templot-idle/actions/runs/51068144719/job/157681499801) passed all 12 cases in 85 seconds under a five-minute limit. It ran [revision e6b614a](https://github.com/Richard-Gnitnub/templot-idle/tree/e6b614a122f62ae48977a75764704ad914f33ffe) on Windows Server 2022 build 20348 with 64-bit Windows PowerShell 5.1.20348.6016. No Templot files were involved.
+
+| Known input | 64-bit program | 32-bit program |
+|---|---|---|
+| No handle | `NULL (no input handle)` | `NULL (no input handle)` |
+| Windows NUL device | `NUL device` | `NUL device` |
+| Invalid handle value | `INVALID_HANDLE_VALUE` | `INVALID_HANDLE_VALUE` |
+| Disk file | `disk file` | `disk file` |
+| Anonymous pipe | `pipe` | `pipe` |
+| Console input buffer | `console device` | `console device` |
+
+The [test programs](../test_input.cs) set and check their own input. The [test script](../test_input.ps1) ran the full timed check for no handle and NUL on both architectures. It called the same input detector directly for the other eight cases. These results verify the detector on this runner. They leave the behaviour on a particular Lazarus installation open.
+
 ## Native Windows with a hidden console
 
 The important distinction is between **`NUL`**, an input device, and **a null handle**, meaning no input handle. In all four F9 runs the console window was hidden at launch and at both ends of the measurement. The test used Windows Server 2022 with four logical processors and Lazarus 4.2 without debugging.

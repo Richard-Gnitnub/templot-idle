@@ -20,11 +20,24 @@ The WinEvent terminal reader accounted for almost all of Templot’s idle CPU ti
 * [564G idle handler investigation](reports/564g-idle-trace.md) · [Windows counters](reports/564g-idle-trace.csv)
 * [564G console comparison](reports/564g-baseline.md) · [Eight original measurements](reports/564g-baseline.csv)
 
+## Check your own Windows copy
+
+Does Templot have different standard input after F9 in Lazarus and after a double-click in Windows?
+
+1. Press **F9** in Lazarus. Click **GO** and leave one Templot trackpad open.
+2. Open [the PowerShell check as plain text](https://raw.githubusercontent.com/Richard-Gnitnub/templot-idle/e6b614a122f62ae48977a75764704ad914f33ffe/Check-Templot.ps1). Read it, then press **Ctrl+A**, **Ctrl+C**.
+3. Open **Windows PowerShell** (64-bit, without administrator rights). Paste the whole block and press **Enter**. When prompted, switch back to the trackpad and leave it alone for **15 seconds**.
+4. Label the six result lines **F9**. Close Templot. Double-click the **same** `templot_5.exe` without rebuilding it. Click **GO**, repeat steps 2 and 3, and label the second result **Direct**.
+
+Compare the EXE fingerprints first. If they match, look at **Standard input** and **Templot idle CPU**. A NULL handle means no input handle. NUL is an actual Windows device. An unknown result leaves the question open.
+
+The [script](Check-Templot.ps1) reads two fields in the running program and checks the type of its input handle. It does not read keystrokes, change Templot settings or send results anywhere. [How to interpret the results](reports/564g-lazarus.md#checking-a-running-copy-of-templot).
+
 ## Run a comparison
 
 1. Open [Actions → Templot idle CPU](https://github.com/Richard-Gnitnub/templot-idle/actions/workflows/idle.yml).
-2. Select **Run workflow**. Choose the branch containing the experiment. For 566d, choose **Launch-options** or **Subsystem**. For staged 564G builds, choose **Source-564G**, **Trace-564G**, **Outline-564G** or **Reader-564G**. For **Lazarus-564G** or **Hidden-input-564G**, select **Windows** only. For other experiments, choose **Windows**, **Linux-Wine** or **Both**.
-3. Open the run and read each job's table on the **Summary** page. The measurements also appear in the job log.
+2. Select **Run workflow**. Choose the branch containing the experiment. For 566d, choose **Launch-options** or **Subsystem**. For staged 564G builds, choose **Source-564G**, **Trace-564G**, **Outline-564G** or **Reader-564G**. For **Lazarus-564G**, **Hidden-input-564G** or **Input-check**, select **Windows** only. **Input-check** uses synthetic test programs and prints the checks in the job log. For other experiments, choose **Windows**, **Linux-Wine** or **Both**.
+3. For a Templot comparison, open the run and read each job's table on the **Summary** page. The measurements also appear in the job log.
 
 Only people with write access can start the workflow here. Windows is the default. Each selected system gets one job with a **five-minute limit**. Both together can use up to ten runner minutes. There are no scheduled, push or pull request runs. One comparison runs at a time. No automatic job retries. The jobs upload no artifacts.
 
