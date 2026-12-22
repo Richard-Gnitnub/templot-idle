@@ -6,7 +6,7 @@ Does Templot use more CPU at idle without a console? The 564G tests compare prog
 
 ## Reports
 
-**Can Lazarus explain a quiet run without a visible terminal?** In a controlled Bottles test, giving Lazarus working input from a hidden console made the same GUI executable quiet. On Windows Server 2022, launching with F9 alone left the reader busy. The hidden-console comparison still needs a Windows test.
+**The hidden-console test gave opposite results on Windows and Bottles.** On Windows Server 2022, the same 564G GUI executable was quiet when supplied with the NUL device. Offering console input left the reader with a null handle and about 42 million failed reads in ten seconds. This happened both through Lazarus F9 and directly.
 
 * [564G Lazarus comparison](reports/564g-lazarus.md) · [Individual measurements](reports/564g-lazarus.csv)
 
@@ -23,7 +23,7 @@ The WinEvent terminal reader accounted for almost all of Templot’s idle CPU ti
 ## Run a comparison
 
 1. Open [Actions → Templot idle CPU](https://github.com/Richard-Gnitnub/templot-idle/actions/workflows/idle.yml).
-2. Select **Run workflow**. Choose the branch containing the experiment. For 566d, choose **Launch-options** or **Subsystem**. For staged 564G builds, choose **Source-564G**, **Trace-564G**, **Outline-564G** or **Reader-564G**. For **Lazarus-564G**, select **Windows** only. For other experiments, choose **Windows**, **Linux-Wine** or **Both**.
+2. Select **Run workflow**. Choose the branch containing the experiment. For 566d, choose **Launch-options** or **Subsystem**. For staged 564G builds, choose **Source-564G**, **Trace-564G**, **Outline-564G** or **Reader-564G**. For **Lazarus-564G** or **Hidden-input-564G**, select **Windows** only. For other experiments, choose **Windows**, **Linux-Wine** or **Both**.
 3. Open the run and read each job's table on the **Summary** page. The measurements also appear in the job log.
 
 Only people with write access can start the workflow here. Windows is the default. Each selected system gets one job with a **five-minute limit**. Both together can use up to ten runner minutes. There are no scheduled, push or pull request runs. One comparison runs at a time. No automatic job retries. The jobs upload no artifacts.
@@ -65,7 +65,11 @@ Which calls return, and which thread spends the CPU time? The two builds with `O
 
 ### Lazarus-564G
 
-The Windows job starts the same instrumented GUI executable directly and via F9 in Lazarus 4.2 with and without FpDebug. It repeats those three cases in reverse order, with two console controls in between. Each run uses a fresh copy at the same pathname. The job checks the executable, IDE log, debugger status and input counters. This comparison needs temporary staging of the pinned IDE files and both reader builds. The [separate local test](reports/564g-lazarus.md#what-made-the-difference-on-bottles) varies the input supplied to the IDE.
+The Windows job starts the same instrumented GUI executable directly and via F9 in Lazarus 4.2 with and without FpDebug. It repeats those three cases in reverse order, with two console controls in between. Each run uses a fresh copy at the same pathname. The job checks the executable, IDE log, debugger status and input counters. This comparison needs temporary staging of the pinned IDE files and both reader builds. The [Bottles test](reports/564g-lazarus.md#what-made-the-difference-on-bottles) varies the input supplied to the IDE.
+
+### Hidden-input-564G
+
+The [native Windows test](reports/564g-lazarus.md#native-windows-with-a-hidden-console) supplies console input or the NUL device to Lazarus and repeats the F9 runs in reverse order. It then supplies both inputs directly to each of the same two 564G builds. The probe checks console visibility, process attachment and the input available to Templot. This uses the same staged files as Lazarus-564G.
 
 ### Subsystem
 

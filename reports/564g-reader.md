@@ -16,7 +16,7 @@ The [Free Pascal reader](https://gitlab.com/freepascal.org/fpc/source/-/blob/rel
 
 In both Wine environments the main thread processed 50 timer messages in every sample. No idle callback requested an immediate repeat. The high CPU readings came from repeated failed console reads on another thread. We did not measure any timer internal to the terminal.
 
-**Why might Lazarus differ?** [Windows allows a program to inherit standard input](https://learn.microsoft.com/en-us/windows/console/getstdhandle). To test the IDE observation, compare the same executable on the same machine inside and outside Lazarus. Record the input type, wait outcomes and reader CPU time. The current runs used a standalone launcher.
+**Why might Lazarus differ?** These runs used a standalone launcher. In the [subsequent hidden-console comparison](564g-lazarus.md), we varied the input offered to Lazarus and to the same program launched directly. On Windows, both routes were quiet with the NUL device. The earlier Bottles test was quiet with console input. We still need to establish what input was available on the original PC.
 
 ## Ten-second samples
 

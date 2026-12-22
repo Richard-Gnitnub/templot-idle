@@ -1,0 +1,9 @@
+case,passed_to,stdin,hidden_at_f9,hidden_at_start,hidden_at_end,hidden_again,ide_at_f9,ide_at_start,ide_at_end,templot_at_start,templot_at_end
+gui-ide-parent-console-1,Lazarus,CONIN$,1,1,1,0,0,0,0,0,0
+gui-ide-parent-nul-1,Lazarus,NUL,1,1,1,0,0,0,0,0,0
+gui-ide-parent-nul-2,Lazarus,NUL,1,1,1,0,0,0,0,0,0
+gui-ide-parent-console-2,Lazarus,CONIN$,1,1,1,0,0,0,0,0,0
+gui-direct-parent-console-1,Templot,CONIN$,,1,1,0,,,,0,0
+gui-direct-parent-nul-1,Templot,NUL,,1,1,0,,,,0,0
+console-direct-parent-nul-1,Templot,NUL,,1,1,1,,,,1,1
+console-direct-parent-console-1,Templot,CONIN$,,1,1,1,,,,1,1

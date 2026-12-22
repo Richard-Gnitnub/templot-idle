@@ -1,8 +1,43 @@
-# Why can Templot 564G run quietly in Lazarus with no visible terminal?
+# Does a hidden console make Templot 564G quiet in Lazarus?
 
-**We reproduced a quiet run on Bottles by giving Lazarus working console input.** The same Templot GUI executable was busy when we supplied a different input device. The console window was hidden at launch in both cases. Ordinary F9 on Windows Server 2022 did not reproduce the quiet run. We still need to establish what input is available on the PC where the difference was first seen.
+**The same 564G GUI executable ran quietly on native Windows when we supplied the NUL device as input.** It used about one logical processor when we offered the hidden console's input buffer instead. We got the same result with Lazarus F9 and with a direct launch. On Bottles the GUI was quiet with console input and busy with NUL.
 
-[All 20 samples and counters](564g-lazarus.csv) · [Windows job](https://github.com/Richard-Gnitnub/templot-idle/actions/runs/51059416701/job/157651550357) · [Earlier comparison removing Outline](564g-outline.md)
+We can now reproduce both behaviours on Windows without changing Templot. We still don't know which input Martin's copy receives. The test does not establish that his Lazarus setup redirects input to NUL.
+
+[All 28 measurements](564g-lazarus.csv) · [Hidden-console job](https://github.com/Richard-Gnitnub/templot-idle/actions/runs/51062384665/job/157661764171) · [Windows console attachments](564g-hidden-input.csv) · [Earlier comparison removing Outline](564g-outline.md)
+
+## Native Windows with a hidden console
+
+The important distinction is between **`NUL`**, an input device, and **a null handle**, meaning no input handle. In all four F9 runs the console window was hidden at launch and at both ends of the measurement. The test used Windows Server 2022 with four logical processors and Lazarus 4.2 without debugging.
+
+* **Console input offered (`CONIN$`).** Templot's GUI build reported a null handle. The two F9 samples recorded 42,006,215 and 42,117,056 failed reads in about ten seconds each. The waits and reads failed with error 6, invalid handle. The reader accounted for all measured Templot CPU time, about 25% of the machine.
+* **NUL device offered.** The same build reported a character device. GetConsoleMode failed, yet there were no completed waits, new reads or measurable CPU use during either F9 sample. The [reader counters](../probe.c) retain the last error separately. The last recorded read error was 1 even though no new reads occurred during sampling. We have no evidence that NUL provides working console input or that redirecting to it is a safe fix.
+* **Direct controls.** Bypassing Lazarus produced the same split in the GUI build. Both direct GUI runs processed 51 timer messages. One recorded 42,032,541 failed reads and the other recorded none. The console build was quiet with either input.
+
+At the checks, Windows listed neither Lazarus nor the Templot GUI build on the launcher's console. It listed the console build in both direct runs. [Microsoft documents that GUI programs start without a console attachment](https://learn.microsoft.com/en-us/windows/console/creation-of-a-console). The GUI build received no usable console input in either condition on this machine.
+
+Each row is one ten-second sample. F9 cases were repeated in reverse order. CPU s is processor time used by Templot. The reader's CPU time is part of that total.
+
+| Build and launch | Offered input | Templot input | Console mode | CPU s | Reader CPU s | Failed reads | Timer messages |
+|---|---|---|---|---:|---:|---:|---:|
+| GUI via F9 (1) | `CONIN$` | Null handle | Failed | 10.016 | 10.016 | 42,006,215 | 52 |
+| GUI via F9 (1) | `NUL` | Character device | Failed | 0.000 | 0.000 | 0 | 50 |
+| GUI via F9 (2) | `NUL` | Character device | Failed | 0.000 | 0.000 | 0 | 50 |
+| GUI via F9 (2) | `CONIN$` | Null handle | Failed | 9.984 | 9.984 | 42,117,056 | 50 |
+| GUI direct | `CONIN$` | Null handle | Failed | 10.016 | 10.016 | 42,032,541 | 51 |
+| GUI direct | `NUL` | Character device | Failed | 0.000 | 0.000 | 0 | 51 |
+| Console direct | `NUL` | Character device | Failed | 0.000 | 0.000 | 0 | 50 |
+| Console direct | `CONIN$` | Console | Passed | 0.000 | 0.000 | 0 | 49 |
+
+## How to read the hidden-console test
+
+The launcher creates a console, hides its window and checks the standard input it passes to the next program. `CONIN$` is the console input buffer. `NUL` is a device which cannot supply console events. A null handle means the reader found no input handle. [Microsoft explains the different ways a process receives standard input](https://learn.microsoft.com/en-us/windows/console/getstdhandle#remarks).
+
+In the F9 tests, that next program is Lazarus 4.2. Lazarus then starts the same 564G graphical executable without debugging. In the direct controls, the launcher passes the handles straight to Templot. We also run the console build directly to check how the same input choices behave with a program designed to use a console. Both builds display the trackpad.
+
+The [Windows probe](../console_input.h) checks the launcher's console window at setup, immediately before F9 when applicable, and at both ends of each ten-second measurement. It records which processes [Windows lists on that console](https://learn.microsoft.com/en-us/windows/console/getconsoleprocesslist). The [counters inside Templot](../observe_winevent.py) independently record the standard input handle class, file type and result of GetConsoleMode. These checks distinguish the input offered by the launcher from the input the reader can use.
+
+In the [attachment data](564g-hidden-input.csv), 1 means yes, 0 means no, −1 means unknown and blank means inapplicable. The `hidden_again` field records whether the probe had to hide the window again after GO. The probe checks visibility at specific points. Templot CPU time includes the reader and excludes Lazarus. Zero means no measurable increase during the sample.
 
 ## What made the difference on Bottles?
 
@@ -15,19 +50,17 @@ We kept the same 564G GUI build, Lazarus 4.2, F9 without debugging, working path
 | `NUL` (2) | Failed | 5.35 | 5.32 | 396,993 | 50 |
 | `CONIN$` (2) | Passed | 0.03 | 0.00 | 0 | 50 |
 
-`CONIN$` is the console input buffer. `NUL` is a device that cannot supply console events. It differs from a null handle, which means no input handle was supplied. [Microsoft describes how a program can receive or redirect standard input](https://learn.microsoft.com/en-us/windows/console/getstdhandle#remarks).
-
 With working console input the reader completed no waits and started no reads during either sample, consistent with waiting for an event. With `NUL` the wait returned successfully, the read failed with error 6 (invalid handle), and the reader kept trying. All four samples had 50 timer messages. OnIdle ran 75 times in each of the first three samples and 52 times in the last. None requested an immediate repeat.
 
-The [Windows process code used by Lazarus 4.2](https://gitlab.com/freepascal.org/lazarus/lazarus/-/blob/lazarus_4_2/components/debuggerintf/fcl-proc331/win_process.inc#L225-244) passes an inheritance flag to CreateProcess. The [default is enabled](https://gitlab.com/freepascal.org/lazarus/lazarus/-/blob/lazarus_4_2/components/debuggerintf/fcl-proc331/processbody.inc#L404). That permits inheritance. It does not guarantee a console. We checked the type of input reaching Templot, not the identity of the handle across processes. **The explicit hidden-console experiment ran only on Bottles.**
+The [Windows process code used by Lazarus 4.2](https://gitlab.com/freepascal.org/lazarus/lazarus/-/blob/lazarus_4_2/components/debuggerintf/fcl-proc331/win_process.inc#L225-244) passes an inheritance flag to CreateProcess. The [default is enabled](https://gitlab.com/freepascal.org/lazarus/lazarus/-/blob/lazarus_4_2/components/debuggerintf/fcl-proc331/processbody.inc#L404). That permits inheritance. It does not guarantee a console. We checked the type of input reaching Templot. The test does not identify the same individual handle across processes.
 
 ## What happened with an ordinary launch?
 
 We started the test launcher without a console to pass on. Each row covers about ten seconds of idle trackpad time. CPU s is Templot's total processor time, including the reader. F9 means Run without debugging. F9 + FpDebug means the debugger was attached. GUI and Console both show the graphical trackpad. No console read succeeded in any sample.
 
-On Windows Server 2022 all six GUI runs had a null input handle. The reader made 50.1–50.7 million failed reads per sample and accounted for all measured Templot CPU time to three decimal places. Templot used about one of four logical processors, or 25% of the machine. With the console build there were no new reads and no measurable increase in CPU time. Both the busy and quiet samples recorded 50 or 51 timer messages. No OnIdle call requested an immediate repeat or a backup.
+On Windows Server 2022 all six ordinary GUI runs had a null input handle. The reader made 50.1–50.7 million failed reads per sample and accounted for all measured Templot CPU time to three decimal places. Templot used about one of four logical processors, or 25% of the machine. With the console build there were no new reads and no measurable increase in CPU time. Both the busy and quiet samples recorded 50 or 51 timer messages. No OnIdle call requested an immediate repeat or a backup.
 
-## Windows
+### Windows
 
 | Build | Launch | Input | CPU s | Reader CPU s | Wait OK | Wait error 6 | Read error 6 |
 |---|---|---|---:|---:|---:|---:|---:|
@@ -40,7 +73,7 @@ On Windows Server 2022 all six GUI runs had a null input handle. The reader made
 | GUI | F9 (2) | Null | 10.016 | 10.016 | 0 | 50,123,213 | 50,123,212 |
 | GUI | Direct (2) | Null | 10.016 | 10.016 | 0 | 50,590,425 | 50,590,424 |
 
-## Bottles
+### Bottles
 
 | Build | Launch | Input | CPU s | Reader CPU s | Wait OK | Wait error 6 | Read error 6 |
 |---|---|---|---:|---:|---:|---:|---:|
@@ -57,7 +90,7 @@ On Bottles, the ordinary direct and F9 GUI runs received a character device on w
 
 ## Why a window can be misleading
 
-[Martin described a quiet run inside Lazarus without a visible terminal](https://85a.uk/templot/club/index.php?threads/templot5-more-progress-discussions.1193/post-25834). The useful distinction is whether the reader has working console input. A window's visibility alone cannot tell us that.
+[Martin described a quiet run inside Lazarus without a visible terminal](https://85a.uk/templot/club/index.php?threads/templot5-more-progress-discussions.1193/post-25834). A hidden window alone tells us little about the input handle or whether the reader keeps retrying.
 
 The [564G project files](https://85a.uk/templot/club/index.php?threads/564g-code-files.1602/) give us two things to check on the machine that shows the difference.
 
@@ -69,7 +102,7 @@ To check the same program both ways, run from Lazarus, open Task Manager's Detai
 ## How we checked
 
 * We reused the [two instrumented Win64 builds](564g-reader.md) with both `Outline` imports. These use Free Pascal 3.2.2 and Lazarus 4.2 libraries. The builds differ by the console setting (`-WG` or `-WC`). Both guard console-only startup operations. We did not rebuild them in the IDE or run the 566d installer.
-* The launcher detached from its own console. It started the target directly with default flags and handle inheritance disabled, or started the real Windows `lazarus.exe` the same way. Direct launch here means Win32 CreateProcess. We did not test Explorer, a terminal, the Start Lazarus wrapper or a customised IDE profile.
+* In the ordinary launch comparison, the launcher detached from its own console. It then started either Templot or the real Windows `lazarus.exe` with default flags and handle inheritance disabled. For the hidden-console comparison, it allocated a new console and explicitly passed inheritable standard handles. Direct launch here means Win32 CreateProcess. We did not launch from Explorer, a command prompt, the Start Lazarus wrapper or a customised IDE profile.
 * We used a fresh, minimal [launch project](../launch.py) with the prebuilt file as its target, compilation disabled and no input redirection. This isolates launching from building the full Templot project. [F9 selects the run path](https://gitlab.com/freepascal.org/lazarus/lazarus/-/blob/lazarus_4_2/ide/main.pp#L7561-7712) according to `RunWithoutDebug`. We tested both settings for the GUI and the supplied setting for the console control.
 * The [probe](../lazarus.h) checked the IDE's child process and executable path. We checked the Lazarus run log, [whether Windows reported a debugger](https://learn.microsoft.com/en-us/windows/win32/api/debugapi/nf-debugapi-checkremotedebuggerpresent) and the file hash before and after. Each run started in a fresh directory at the same path on its platform. A second set of GUI runs reversed the order.
 * The [Free Pascal runtime](https://gitlab.com/freepascal.org/fpc/source/-/blob/release_3_2_2/rtl/win/syswin.inc#L517-545) obtains standard input at startup. Our [counters](../observe_winevent.py) record the handle class, file type and [GetConsoleMode](https://learn.microsoft.com/en-us/windows/console/getconsolemode) result when the [WinEvent reader](https://gitlab.com/freepascal.org/fpc/source/-/blob/release_3_2_2/packages/rtl-console/src/win/winevent.pp#L108-176) starts. Handle class 0 means null, 1 means INVALID_HANDLE_VALUE and 2 means another handle. File type 2 alone does not establish usable console input.
@@ -77,7 +110,7 @@ To check the same program both ways, run from Lazarus, open Task Manager's Detai
 
 ## Reproducibility
 
-The [Windows job](https://github.com/Richard-Gnitnub/templot-idle/actions/runs/51059416701/job/157651550357) ran [this test revision](https://github.com/Richard-Gnitnub/templot-idle/commit/d307bc246074df77257cdbfde0da181201f92eac). The temporary draft and download secret were removed after the runner verified the inputs. No Templot source or binaries are included in this repository.
+The [hidden-console Windows job](https://github.com/Richard-Gnitnub/templot-idle/actions/runs/51062384665/job/157661764171) ran [the new probe](https://github.com/Richard-Gnitnub/templot-idle/commit/02ac9712424620f3366d155167dd825f9bef8699) in 2 minutes 25 seconds, including setup and checks. The [ordinary Windows job](https://github.com/Richard-Gnitnub/templot-idle/actions/runs/51059416701/job/157651550357) ran [the original probe](https://github.com/Richard-Gnitnub/templot-idle/commit/d307bc246074df77257cdbfde0da181201f92eac). For each job we removed the temporary draft and download secret after the runner verified the inputs. No Templot source or binaries are included in this repository.
 
 | File | SHA-256 |
 |---|---|
@@ -86,8 +119,8 @@ The [Windows job](https://github.com/Richard-Gnitnub/templot-idle/actions/runs/5
 | GUI test target | `81ea99d514158748543b6a7133fdddf9c43fa40a12e2ed3e5d885bccd421a65c` |
 | Console control | `117877e2794e2b41d160e4112f8445b01352159bf64cd18015fe196433e3094b` |
 
-## Repeating the additional input comparison
+## Repeating the hidden-console comparison
 
-In a disposable checkout at the tested revision with the report patch available, apply `git apply reports/lazarus-input.patch` and rebuild the probe with the same GCC command as the workflow. Use a private Wine desktop and the same minimal launch project, GUI target and IDE files. Run the probe in `ide` mode with the absolute target path, ten-second interval and absolute IDE path. Leave `USE_NUL_INPUT` unset for the console input case and set it to `1` for the NUL device. The order was console input, NUL, NUL, console input. Each sample used a new Templot process, IDE process and profile.
+**Native Windows.** Select **Hidden-input-564G** and **Windows** in the workflow on this branch. The maintainer must first stage the verified private inputs. The [test order](../launch.py) is F9 with console input, NUL, NUL and console input. Four direct controls follow. The job runs only on request, with a five-minute limit.
 
-The patch allocates and hides the launcher console, verifies console input, passes inheritable handles to Lazarus and keeps output and error on the same console. The test sets an environment flag to select the input device. The patch applies to the measuring program. It does not change Templot, Lazarus or the hosted job.
+**Earlier Bottles experiment.** The [original patch](lazarus-input.patch) applies to [the earlier probe at c217b0b](https://github.com/Richard-Gnitnub/templot-idle/tree/c217b0b85ef443388ccccc5556ee50178dd976d1). In a disposable checkout at that revision, apply `git apply reports/lazarus-input.patch` and rebuild the probe with the same GCC command as the workflow. Use a private Wine desktop, the minimal launch project, GUI target and IDE files. Run the probe in `ide` mode with the absolute target path, ten-second interval and absolute IDE path. Leave `USE_NUL_INPUT` unset for console input and set it to `1` for NUL. Each sample used a new Templot process, IDE process and profile.
