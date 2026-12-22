@@ -6,7 +6,8 @@ Does Templot use more CPU at idle without a console? The 564G comparison uses tw
 
 ## Reports
 
-[564G console comparison](reports/564g-baseline.md) · [Eight original measurements](reports/564g-baseline.csv)
+* [564G idle handler investigation](reports/564g-idle-trace.md) · [Windows counters](reports/564g-idle-trace.csv)
+* [564G console comparison](reports/564g-baseline.md) · [Eight original measurements](reports/564g-baseline.csv)
 
 ## Run a comparison
 
