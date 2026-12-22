@@ -45,7 +45,7 @@ static int check_trace(void) {
     DWORD pid = GetCurrentProcessId();
     char name[64];
     snprintf(name, sizeof name, "Local\\TemplotIdle564_%lu", (unsigned long)pid);
-    const volatile ULONGLONG *view = trace_open(pid);
+    const volatile ULONGLONG *view = trace_open(pid, FALSE);
     int failures = expect("trace missing mapping", !view);
     if (view) {
         UnmapViewOfFile((const void *)view);
@@ -57,7 +57,7 @@ static int check_trace(void) {
                                     32 * sizeof(ULONGLONG), name);
     if (!map) return 1;
     volatile ULONGLONG *writer = MapViewOfFile(map, FILE_MAP_WRITE, 0, 0, 0);
-    view = trace_open(pid);
+    view = trace_open(pid, FALSE);
     CloseHandle(map);
     ULONGLONG before[TRACE_VALUES], after[TRACE_VALUES];
     HANDLE thread = GetCurrentThread();
@@ -104,6 +104,44 @@ done:
     return failures;
 }
 
+static int check_reader(void) {
+    DWORD pid = GetCurrentProcessId();
+    char name[64];
+    snprintf(name, sizeof name, "Local\\TemplotWinEvent564_%lu", (unsigned long)pid);
+    HANDLE map = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE,
+                                    0, 20 * sizeof(ULONGLONG), name);
+    if (!map) return 1;
+    volatile ULONGLONG *writer = MapViewOfFile(map, FILE_MAP_WRITE, 0, 0, 0);
+    const volatile ULONGLONG *view = trace_open(pid, TRUE);
+    CloseHandle(map);
+    int failures = expect("reader mapping", writer && view);
+    if (writer && view) {
+        ULONGLONG first[READER_USED], last[READER_USED];
+        writer[0] = 564002;
+        writer[1] = GetCurrentThreadId();
+        writer[6] = 4;
+        writer[12] = 4;
+        writer[15] = ERROR_INVALID_HANDLE;
+        reader_snapshot(view, GetCurrentThread(), first);
+        writer[1]++;
+        reader_snapshot(view, GetCurrentThread(), last);
+        failures += expect("reader rejects changed thread", !reader_delta(first, last));
+        writer[1]--;
+        writer[6] = 3;
+        reader_snapshot(view, GetCurrentThread(), last);
+        failures += expect("reader rejects decreasing count", !reader_delta(first, last));
+        writer[6] = 13;
+        writer[12] = 13;
+        reader_snapshot(view, GetCurrentThread(), last);
+        failures += expect("reader keeps last error and counts new failures",
+                           reader_delta(first, last) && last[6] == 9 && last[12] == 9
+                           && last[15] == ERROR_INVALID_HANDLE);
+    }
+    if (view) UnmapViewOfFile((const void *)view);
+    if (writer) UnmapViewOfFile((void *)writer);
+    return failures;
+}
+
 int main(void) {
     WNDCLASSA wc = {.lpfnWndProc = DefWindowProcA, .hInstance = GetModuleHandleA(NULL),
                     .lpszClassName = "FakeNotice"};
@@ -124,5 +162,6 @@ int main(void) {
     failures += check("two blank", "", 0, "", 0);
     failures += check("blank and cancel", "", 0, "Cancel", 0);
     failures += check_trace();
+    failures += check_reader();
     return failures ? 1 : 0;
 }
