@@ -7,7 +7,7 @@ on:
       experiment:
         description: Choose the installer, source build or instrumented idle test
         type: choice
-        options: [Launch-options, Subsystem, Source-564G, Trace-564G]
+        options: [Launch-options, Subsystem, Source-564G, Trace-564G, Outline-564G]
         default: Launch-options
         required: true
       platform:
@@ -64,8 +64,13 @@ jobs:
       - run: python3 -B -m unittest -v
       - name: Set up Wine and the Windows compiler
         run: |
-          sudo apt-get -qq update
-          sudo apt-get install -y --no-install-recommends wine64 wine xvfb xauth innoextract gcc-mingw-w64-x86-64-posix
+          # Avoid the slow Azure mirror without changing the runner's system sources.
+          printf 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu %s main universe\n' \
+            noble noble-updates noble-security > "$RUNNER_TEMP/ubuntu.list"
+          opts=(-o "Dir::Etc::sourcelist=$RUNNER_TEMP/ubuntu.list" -o Dir::Etc::sourceparts=-
+                -o Acquire::Languages=none -o Acquire::Retries=1 -o Acquire::https::Timeout=15)
+          sudo apt-get "${opts[@]}" -qq update
+          sudo apt-get "${opts[@]}" install -y --no-install-recommends wine64 wine xvfb xauth innoextract gcc-mingw-w64-x86-64-posix
           wine --version
           x86_64-w64-mingw32-gcc-posix -std=c11 -O2 -Wall -Wextra probe.c -o probe.exe -luser32
       - name: Verify private 564G builds

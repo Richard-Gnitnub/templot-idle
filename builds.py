@@ -1,4 +1,4 @@
-"""Measure two independently compiled, pinned 564G executables."""
+"""Measure independently compiled, pinned 564G executables."""
 
 import http.client
 import os
@@ -19,10 +19,12 @@ GUI_SHA = "f9badf686d3f8353bfaf53b5626d5e03851b2d5a463c9709936f1cebad348e21"
 TRACE_ZIP_SHA = "f224d6c26363847ef5d88abb3fd5b1a7c62c25808f04ca78407d2bce38aa779e"
 TRACE_CONSOLE_SHA = "1cc13894af97a6e30cb3f765f40e6b6e7dd39df076d483c3ed42282b011f5edd"
 TRACE_GUI_SHA = "ebbac4384f2e628bb6320ac8042127ee790735ccf8674fb5b29379eeeaee86e8"
+OUTLINE_ZIP_SHA = "0872605e848aa46391584b90c66d87dd37cfe02756da072e602784ea1f611955"
+TRIMMED_SHA = "a5a95c16208b77512ef95242ed3614841e0735b3ba7d4081f8af21a721e225ff"
 SECONDS = 20
 
 
-def download(url, archive, *, trace=False):
+def download(url, archive, *, trace=False, outline=False):
     # The short-lived URL stays out of command lines, logs and the probe step.
     try:
         link = urlsplit(url)
@@ -43,49 +45,62 @@ def download(url, archive, *, trace=False):
     except (ValueError, OSError, http.client.HTTPException):
         raise SystemExit("564G staging unavailable. Check the temporary download secret.") from None
     archive.write_bytes(data)
-    measure.verify(archive, TRACE_ZIP_SHA if trace else ZIP_SHA)
+    expected = TRACE_ZIP_SHA if trace else ZIP_SHA
+    measure.verify(archive, OUTLINE_ZIP_SHA if outline else expected)
 
 
-def prepare_pair(folder, *, trace=False):
+def prepare_pair(folder, *, trace=False, outline=False):
+    """Run each build twice, reversing the order for the second pass."""
+    trace = trace or outline
     mode = "trace" if trace else "standard"
     console_sha, gui_sha = (TRACE_CONSOLE_SHA, TRACE_GUI_SHA) if trace else (CONSOLE_SHA, GUI_SHA)
-    console, gui = folder / "console.exe", folder / "gui.exe"
-    for exe, digest, subsystem in [(console, console_sha, 3), (gui, gui_sha, 2)]:
+    builds = [("console", console_sha, 3), ("gui", gui_sha, 2)]
+    if outline:
+        builds.append(("trimmed", TRIMMED_SHA, 2))
+    for name, digest, subsystem in builds:
+        exe = folder / (name + ".exe")
         measure.verify(exe, digest)
         if win64_subsystem(exe.read_bytes()) != subsystem:
             raise ValueError(f"Unexpected Windows subsystem for {exe.name}")
-    return [
-        ("console-1", console, console_sha, mode),
-        ("gui-1", gui, gui_sha, mode),
-        ("gui-2", gui, gui_sha, mode),
-        ("console-2", console, console_sha, mode),
-    ]
+    return [(f"{name}-{trial}", folder / (name + ".exe"), digest, mode)
+            for trial, order in [(1, builds), (2, reversed(builds))]
+            for name, digest, _ in order]
 
 
-def fetch(folder, *, trace=False):
+def fetch(folder, *, trace=False, outline=False):
     folder.mkdir()
     archive = folder / "pair.zip"
-    download(os.environ.pop("PAIR_URL", ""), archive, trace=trace)
+    download(os.environ.pop("PAIR_URL", ""), archive, trace=trace, outline=outline)
     with ZipFile(archive) as package:
-        if sorted(package.namelist()) != ["console.exe", "gui.exe"]:
-            raise ValueError("Expected exactly the two reviewed 564G builds")
+        expected = ["console.exe", "gui.exe"]
+        if outline:
+            expected.append("trimmed.exe")
+        if sorted(package.namelist()) != expected:
+            raise ValueError("Expected exactly the reviewed 564G builds")
         for name in package.namelist():
             (folder / name).write_bytes(package.read(name))
-    prepare_pair(folder, trace=trace)
-    print("Verified both 564G builds and their console and GUI subsystems.")
+    prepare_pair(folder, trace=trace, outline=outline)
+    print(f"Verified {len(expected)} 564G builds and their console and GUI subsystems.")
 
 
 def main():
     measure.require_hosted()
-    trace = os.getenv("IDLE_EXPERIMENT") == "Trace-564G"
+    experiment = os.getenv("IDLE_EXPERIMENT")
+    trace = experiment == "Trace-564G"
+    outline = experiment == "Outline-564G"
     folder = Path(os.environ["RUNNER_TEMP"]) / "templot-564g" / "builds"
     if sys.argv[1:] == ["fetch"]:
         folder.parent.mkdir()
-        fetch(folder, trace=trace)
+        fetch(folder, trace=trace, outline=outline)
         return
-    measure.report(prepare_pair(folder, trace=trace), "Two Win64 builds from the same 564G source. "
-                   "Console (-WC) and graphical (-WG), both with the default launch flags.",
-                   SECONDS, version="564G")
+    cases = prepare_pair(folder, trace=trace, outline=outline)
+    if outline:
+        measure.report(cases, "564G console control, GUI control and GUI without the two Outline "
+                       "imports (trimmed). All three use the same idle counters.", 10, version="564G")
+    else:
+        measure.report(cases, "Two Win64 builds from the same 564G source. "
+                       "Console (-WC) and graphical (-WG), both with the default launch flags.",
+                       SECONDS, version="564G")
 
 
 if __name__ == "__main__":

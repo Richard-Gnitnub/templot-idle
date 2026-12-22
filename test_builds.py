@@ -31,7 +31,7 @@ class BuildTests(unittest.TestCase):
             stub.start()
             self.addCleanup(stub.stop)
 
-    def stage(self, *, corrupt=False):
+    def stage(self, *, corrupt=False, outline=False):
         buf = io.BytesIO()
         with ZipFile(buf, "w") as archive:
             for name, data in self.pair.items():
@@ -39,12 +39,12 @@ class BuildTests(unittest.TestCase):
         body = buf.getvalue()
         with patch.dict(os.environ, {"PAIR_URL": self.secret}), \
                 patch("http.client.HTTPSConnection") as conn, \
-                patch.object(builds, "ZIP_SHA", sha(body)), \
+                patch.object(builds, "OUTLINE_ZIP_SHA" if outline else "ZIP_SHA", sha(body)), \
                 patch("sys.stdout", new_callable=io.StringIO) as output:
             response = conn.return_value.getresponse.return_value
             response.status = 200
             response.read.return_value = body + b"changed" if corrupt else body
-            builds.fetch(self.root)
+            builds.fetch(self.root, outline=outline)
             self.assertNotIn("PAIR_URL", os.environ)
             self.assertNotIn("token", output.getvalue())
             conn.return_value.close.assert_called_once()
@@ -60,6 +60,55 @@ class BuildTests(unittest.TestCase):
         (self.root / "gui.exe").write_bytes(image(2))
         with self.assertRaises(ValueError):
             builds.prepare_pair(self.root)
+
+    def outline_fixture(self):
+        self.pair["trimmed.exe"] = image(2) + b"third"
+        for key, name in [("TRACE_CONSOLE_SHA", "console.exe"), ("TRACE_GUI_SHA", "gui.exe"),
+                          ("TRIMMED_SHA", "trimmed.exe")]:
+            stub = patch.object(builds, key, sha(self.pair[name]))
+            stub.start()
+            self.addCleanup(stub.stop)
+
+    def test_outline_comparison(self):
+        self.outline_fixture()
+        temp = self.root.parent
+        self.root = temp / "templot-564g" / "builds"
+        self.root.parent.mkdir()
+        self.stage(outline=True)
+        with patch.dict(os.environ, {"IDLE_EXPERIMENT": "Outline-564G",
+                                    "RUNNER_TEMP": str(temp)}), \
+                patch.object(measure, "require_hosted"), patch.object(measure, "report") as report, \
+                patch("sys.argv", ["builds.py"]):
+            builds.main()
+        cases, _, seconds = report.call_args.args
+        self.assertEqual(seconds, 10)
+        self.assertEqual([case[0] for case in cases],
+                         ["console-1", "gui-1", "trimmed-1", "trimmed-2", "gui-2", "console-2"])
+        for label, exe, digest, mode in cases:
+            self.assertEqual(mode, "trace")
+            self.assertEqual(exe.name, label.split("-")[0] + ".exe")
+            self.assertEqual(sha(exe.read_bytes()), digest)
+        (self.root / "trimmed.exe").write_bytes(self.pair["gui.exe"])
+        with self.assertRaises(ValueError):
+            builds.prepare_pair(self.root, outline=True)
+
+    def test_outline_missing_candidate(self):
+        self.outline_fixture()
+        del self.pair["trimmed.exe"]
+        with self.assertRaises(ValueError):
+            self.stage(outline=True)
+
+    def test_outline_candidate_must_be_graphical(self):
+        self.outline_fixture()
+        self.pair["trimmed.exe"] = image(3)
+        with patch.object(builds, "TRIMMED_SHA", sha(image(3))), self.assertRaises(ValueError):
+            self.stage(outline=True)
+
+    def test_outline_wrong_control(self):
+        self.outline_fixture()
+        self.pair["gui.exe"] = self.pair["trimmed.exe"]
+        with self.assertRaises(ValueError):
+            self.stage(outline=True)
 
     def test_modified_download_rejected_before_extraction(self):
         with self.assertRaises(ValueError):
